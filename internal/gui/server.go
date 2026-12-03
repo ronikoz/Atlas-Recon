@@ -7,9 +7,12 @@ import (
 	"fmt"
 	"io"
 	"io/fs"
+	"mime"
 	"net"
 	"net/http"
+	"net/url"
 	"runtime"
+	"strings"
 	"time"
 
 	"github.com/ronikoz/atlas-recon/internal/config"
@@ -29,10 +32,10 @@ func Handler(cfg config.Config) http.Handler {
 		sub = staticFS
 	}
 	mux.Handle("/", http.FileServer(http.FS(sub)))
-	mux.HandleFunc("/api/commands", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("/api/commands", protect(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, engine.Commands())
-	})
-	mux.HandleFunc("/api/results", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/api/results", protect(func(w http.ResponseWriter, r *http.Request) {
 		if !cfg.Storage.Enabled || cfg.Storage.ResultsDB == "" {
 			writeJSON(w, []any{})
 			return
@@ -49,8 +52,8 @@ func Handler(cfg config.Config) http.Handler {
 			return
 		}
 		writeJSON(w, records)
-	})
-	mux.HandleFunc("/api/map", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/api/map", protect(func(w http.ResponseWriter, r *http.Request) {
 		store, err := graph.Open(graph.DefaultDBPath())
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
@@ -66,10 +69,15 @@ func Handler(cfg config.Config) http.Handler {
 			"markdown": graph.ExportMarkdown(scan),
 			"scan":     scan,
 		})
-	})
-	mux.HandleFunc("/api/run", func(w http.ResponseWriter, r *http.Request) {
+	}))
+	mux.HandleFunc("/api/run", protect(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
 			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
+		if err != nil || media != "application/json" {
+			http.Error(w, "content type must be application/json", http.StatusUnsupportedMediaType)
 			return
 		}
 		body, err := io.ReadAll(io.LimitReader(r.Body, 1<<20))
@@ -96,8 +104,44 @@ func Handler(cfg config.Config) http.Handler {
 			}
 		}
 		writeJSON(w, map[string]any{"status": status, "text": out.Text, "data": out.Data, "error": errText})
-	})
+	}))
 	return mux
+}
+
+// protect refuses browser requests that did not come from this GUI page.
+// Loopback binding does not stop another website from posting to it.
+func protect(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if r.Method == http.MethodOptions {
+			http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
+			return
+		}
+		if err := sameOrigin(r); err != nil {
+			http.Error(w, err.Error(), http.StatusForbidden)
+			return
+		}
+		next(w, r)
+	}
+}
+
+func sameOrigin(r *http.Request) error {
+	switch r.Header.Get("Sec-Fetch-Site") {
+	case "", "same-origin", "none":
+	default:
+		return fmt.Errorf("cross-site request refused")
+	}
+	origin := strings.TrimSpace(r.Header.Get("Origin"))
+	if origin == "" {
+		return nil
+	}
+	parsed, err := url.Parse(origin)
+	if err != nil || parsed.Host == "" {
+		return fmt.Errorf("cross-origin request refused")
+	}
+	if !strings.EqualFold(parsed.Host, r.Host) {
+		return fmt.Errorf("cross-origin request refused")
+	}
+	return nil
 }
 
 // Serve listens on a loopback address and optionally opens a browser.

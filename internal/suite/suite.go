@@ -136,6 +136,21 @@ var catalog = []tool{
 	{source: Source{"osint-stuff", "search", "http"}, url: "https://raw.githubusercontent.com/cipher387/osint_stuff_tool_collection/main/README.md"},
 }
 
+// Categories lists suite categories in stable order.
+func Categories() []string {
+	seen := map[string]bool{}
+	var out []string
+	for _, item := range catalog {
+		if seen[item.source.Category] {
+			continue
+		}
+		seen[item.source.Category] = true
+		out = append(out, item.source.Category)
+	}
+	sort.Strings(out)
+	return out
+}
+
 // Sources lists the catalog.
 func Sources() []Source {
 	out := make([]Source, len(catalog))
@@ -193,6 +208,9 @@ func Run(ctx context.Context, category, source string, in Input) (Report, error)
 }
 
 func assign(in *Input) {
+	if in.Path == "" && looksLikePath(in.Target) {
+		in.Path = in.Target
+	}
 	if in.Target == "" {
 		return
 	}
@@ -306,6 +324,10 @@ func trim(s string) string {
 		return s[:8000] + "\n... truncated\n"
 	}
 	return s
+}
+
+func looksLikePath(value string) bool {
+	return strings.Contains(value, "/") || strings.Contains(value, `\`) || strings.HasPrefix(value, ".")
 }
 
 func first(values ...string) string {

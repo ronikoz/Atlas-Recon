@@ -60,6 +60,24 @@
               <input id="limit" inputmode="numeric" placeholder="10">
             </div>
           </div>
+          <div id="suite-fields" class="hidden">
+            <label for="category">Suite category</label>
+            <select id="category"></select>
+            <div class="row">
+              <div>
+                <label for="source">Source</label>
+                <input id="source" placeholder="exiftool">
+              </div>
+              <div>
+                <label for="path">Path</label>
+                <input id="path" placeholder="/tmp/photo.jpg">
+              </div>
+              <div>
+                <label for="repo">Repository</label>
+                <input id="repo" placeholder="/tmp/repo">
+              </div>
+            </div>
+          </div>
           <label><input id="local" type="checkbox"> Use local network interfaces</label>
           <p><button class="run" type="submit">Run</button></p>
         </form>
@@ -93,6 +111,16 @@
       document.querySelector("#desc").textContent = cmd.description;
       document.querySelector("#target").placeholder = cmd.hint || "";
       document.querySelector("#target").required = !!cmd.needs_target;
+      const suite = document.querySelector("#suite-fields");
+      const category = document.querySelector("#category");
+      suite.classList.toggle("hidden", cmd.name !== "osint suite");
+      category.innerHTML = "";
+      for (const name of cmd.categories || []) {
+        const option = document.createElement("option");
+        option.value = name;
+        option.textContent = name;
+        category.appendChild(option);
+      }
       for (const button of menu.querySelectorAll("button")) {
         button.classList.toggle("active", button.dataset.name === cmd.name);
       }
@@ -122,7 +150,11 @@
         ports: document.querySelector("#ports").value.trim(),
         types: document.querySelector("#types").value.trim(),
         limit: Number(document.querySelector("#limit").value || 0),
-        local: document.querySelector("#local").checked
+        local: document.querySelector("#local").checked,
+        category: document.querySelector("#category").value,
+        source: document.querySelector("#source").value.trim(),
+        path: document.querySelector("#path").value.trim(),
+        repo: document.querySelector("#repo").value.trim()
       };
       const response = await fetch("/api/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
       const payload = await response.json();

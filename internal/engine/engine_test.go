@@ -42,6 +42,25 @@ func TestScanLocal(t *testing.T) {
 	}
 }
 
+func TestSuitePathArgs(t *testing.T) {
+	req := Request{Command: "osint suite", Target: "/tmp/photo.jpg"}
+	ApplyArgs(&req, []string{"--category", "metadata", "--path", "/tmp/photo.jpg", "--repo", "/tmp/repo"})
+	if req.Category != "metadata" || req.Path != "/tmp/photo.jpg" || req.Repo != "/tmp/repo" {
+		t.Fatalf("%+v", req)
+	}
+	cfg := config.Default()
+	cfg.Storage.Enabled = false
+	req.Config = cfg
+	req.Timeout = 2 * time.Second
+	out, err := Execute(context.Background(), req, nil)
+	if err != nil && !strings.Contains(err.Error(), "exiftool") {
+		t.Fatal(err)
+	}
+	if strings.Contains(out.Text, "provide a category") || strings.Contains(out.Text, "missing required input") {
+		t.Fatal(out.Text)
+	}
+}
+
 func TestUnknownCommand(t *testing.T) {
 	_, err := Execute(context.Background(), Request{Command: "nope"}, nil)
 	if err == nil {

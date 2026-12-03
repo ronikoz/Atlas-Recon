@@ -51,6 +51,12 @@ func guiCmd() *cobra.Command {
 	return cmd
 }
 
+// batchPayloads collects JSON payloads when a targets file has more than one row.
+var (
+	batchPayloads   []any
+	collectingBatch bool
+)
+
 func runEachTarget(args []string, targetsFile, usage string, fn func(target string) error) error {
 	if len(args) == 0 && targetsFile == "" {
 		fmt.Fprintln(os.Stderr, usage)
@@ -59,6 +65,15 @@ func runEachTarget(args []string, targetsFile, usage string, fn func(target stri
 	targets, err := resolveTargets(args, targetsFile)
 	if err != nil {
 		return err
+	}
+	collecting := len(targets) > 1 && cfg.Output.JSON
+	if collecting {
+		collectingBatch = true
+		batchPayloads = []any{}
+		defer func() {
+			collectingBatch = false
+			batchPayloads = nil
+		}()
 	}
 	var had error
 	for _, targetArgs := range targets {
@@ -72,6 +87,13 @@ func runEachTarget(args []string, targetsFile, usage string, fn func(target stri
 			}
 		}
 	}
+	if collecting {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		if err := enc.Encode(batchPayloads); err != nil {
+			return err
+		}
+	}
 	return had
 }
 
@@ -82,6 +104,10 @@ func emitPayload(command, kind string, args []string, payload any, text string, 
 	}
 	storeNativePayload(command, kind, args, payload, started, time.Now(), status)
 	if cfg.Output.JSON {
+		if collectingBatch {
+			batchPayloads = append(batchPayloads, payload)
+			return runErr
+		}
 		enc := json.NewEncoder(os.Stdout)
 		enc.SetIndent("", "  ")
 		if err := enc.Encode(payload); err != nil {
@@ -119,7 +145,7 @@ func runOsint(domain string, enrich bool, limit int) error {
 	return emitPayload("osint", "osint", []string{domain}, out, osint.Format(out), started, err)
 }
 
-func runSuite(target, category, source string, list bool) error {
+func runSuite(target, category, source, path, repo string, list bool) error {
 	if list {
 		fmt.Print(suite.ListText())
 		return nil
@@ -127,7 +153,12 @@ func runSuite(target, category, source string, list bool) error {
 	started := time.Now()
 	ctx, cancel := commandContext()
 	defer cancel()
-	out, err := suite.Run(ctx, category, source, suite.Input{Target: target, Timeout: commandTimeout()})
+	out, err := suite.Run(ctx, category, source, suite.Input{
+		Target:  target,
+		Path:    path,
+		Repo:    repo,
+		Timeout: commandTimeout(),
+	})
 	return emitPayload("osint", "osint_suite", []string{target, category, source}, out, suite.Format(out), started, err)
 }
 

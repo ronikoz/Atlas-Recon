@@ -126,6 +126,8 @@ func osintCmd() *cobra.Command {
 	var limit int
 	var category string
 	var source string
+	var suitePath string
+	var suiteRepo string
 	var list bool
 	cmd := &cobra.Command{
 		Use:   "osint <domain>",
@@ -137,7 +139,7 @@ func osintCmd() *cobra.Command {
 				if len(args) > 0 {
 					target = args[0]
 				}
-				return runSuite(target, category, source, list)
+				return runSuite(target, category, source, suitePath, suiteRepo, list)
 			}
 			return runEachTarget(args, targetsFile, "usage: ct osint <domain>", func(domain string) error {
 				return runOsint(domain, enrich, limit)
@@ -150,6 +152,8 @@ func osintCmd() *cobra.Command {
 	cmd.Flags().IntVar(&limit, "limit", 200, "maximum names to keep")
 	cmd.Flags().StringVar(&category, "category", "", "suite category, with --suite")
 	cmd.Flags().StringVar(&source, "source", "", "one suite source, with --suite")
+	cmd.Flags().StringVar(&suitePath, "path", "", "filesystem path for exiftool, gitleaks, or trufflehog")
+	cmd.Flags().StringVar(&suiteRepo, "repo", "", "git repository for trufflehog")
 	cmd.Flags().BoolVar(&list, "list", false, "list suite sources")
 	return cmd
 }

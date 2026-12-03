@@ -31,11 +31,12 @@ import (
 
 // Info describes a command the dashboard and GUI can show.
 type Info struct {
-	Name        string `json:"name"`
-	Description string `json:"description"`
-	NeedsTarget bool   `json:"needs_target"`
-	Hint        string `json:"hint"`
-	ArgsHint    string `json:"args_hint"`
+	Name        string   `json:"name"`
+	Description string   `json:"description"`
+	NeedsTarget bool     `json:"needs_target"`
+	Hint        string   `json:"hint"`
+	ArgsHint    string   `json:"args_hint"`
+	Categories  []string `json:"categories,omitempty"`
 }
 
 // Request is one command invocation.
@@ -61,6 +62,8 @@ type Request struct {
 	Suite       bool          `json:"suite"`
 	Category    string        `json:"category"`
 	Source      string        `json:"source"`
+	Path        string        `json:"path"`
+	Repo        string        `json:"repo"`
 	Engine      string        `json:"engine"`
 	NASAKey     string        `json:"nasa_key"`
 	Concurrency int           `json:"-"`
@@ -81,7 +84,7 @@ func Commands() []Info {
 		{Name: "web", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10"},
 		{Name: "recon", Description: "Subdomains from crt.sh", NeedsTarget: true, Hint: "example.com"},
 		{Name: "osint", Description: "Certificates, WHOIS, and DNS", NeedsTarget: true, Hint: "example.com", ArgsHint: "--enrich-dns"},
-		{Name: "osint suite", Description: "Optional external OSINT tools", NeedsTarget: true, Hint: "example.com", ArgsHint: "--category domain_dns"},
+		{Name: "osint suite", Description: "Optional external OSINT tools", NeedsTarget: false, Hint: "example.com or a file path", ArgsHint: "--category leaks --path /tmp/repo", Categories: suite.Categories()},
 		{Name: "phone", Description: "Phone number links", NeedsTarget: true, Hint: "+14155552671"},
 		{Name: "geo", Description: "Geocode a place", NeedsTarget: true, Hint: "Paris, France"},
 		{Name: "conflict", Description: "GDELT articles", NeedsTarget: true, Hint: "regional security", ArgsHint: "--limit 10"},
@@ -131,6 +134,10 @@ func ApplyArgs(req *Request, args []string) {
 			req.Category = flagValue(arg, value, &i)
 		case arg == "--source" || strings.HasPrefix(arg, "--source="):
 			req.Source = flagValue(arg, value, &i)
+		case arg == "--path" || strings.HasPrefix(arg, "--path="):
+			req.Path = flagValue(arg, value, &i)
+		case arg == "--repo" || strings.HasPrefix(arg, "--repo="):
+			req.Repo = flagValue(arg, value, &i)
 		case arg == "--engine" || strings.HasPrefix(arg, "--engine="):
 			req.Engine = flagValue(arg, value, &i)
 		case arg == "--local":
@@ -313,6 +320,8 @@ func runSuite(ctx context.Context, req Request) (Result, error) {
 	}
 	out, err := suite.Run(ctx, req.Category, req.Source, suite.Input{
 		Target:  req.Target,
+		Path:    req.Path,
+		Repo:    req.Repo,
 		Timeout: req.Timeout,
 		Limit:   req.Limit,
 	})
