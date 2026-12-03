@@ -11,6 +11,9 @@ import (
 	"net/url"
 	"strings"
 	"time"
+
+	"github.com/ronikoz/atlas-recon/internal/htmlutil"
+	"github.com/ronikoz/atlas-recon/internal/version"
 )
 
 // ProbeOptions controls HTTP/HTTPS probe behavior.
@@ -95,7 +98,7 @@ func probeURL(rawURL string, opts ProbeOptions) (*ProbeResult, error) {
 		result.Error = err.Error()
 		return result, nil
 	}
-	req.Header.Set("User-Agent", "Atlas-Recon/dev")
+	req.Header.Set("User-Agent", version.UserAgent())
 
 	started := time.Now()
 	resp, err := client.Do(req)
@@ -141,6 +144,9 @@ func probeURL(rawURL string, opts ProbeOptions) (*ProbeResult, error) {
 }
 
 func extractTitle(html string) string {
+	if title := htmlutil.Title(html); title != "" {
+		return title
+	}
 	lower := strings.ToLower(html)
 	start := strings.Index(lower, "<title>")
 	if start == -1 {
@@ -178,6 +184,12 @@ func FormatProbe(result *ProbeResult) string {
 	}
 	if result.ContentType != "" {
 		b.WriteString(fmt.Sprintf("Content-Type: %s\n", result.ContentType))
+	}
+	if server := result.Headers["Server"]; server != "" {
+		b.WriteString(fmt.Sprintf("Server: %s\n", server))
+	}
+	if powered := result.Headers["X-Powered-By"]; powered != "" {
+		b.WriteString(fmt.Sprintf("X-Powered-By: %s\n", powered))
 	}
 	if result.TLS != nil {
 		b.WriteString(fmt.Sprintf("TLS Subject: %s\n", result.TLS.Subject))

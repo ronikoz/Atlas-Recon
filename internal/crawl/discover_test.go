@@ -86,7 +86,7 @@ func TestDiscoveryResultJSON(t *testing.T) {
 				OpenPorts: []scanner.PortResult{
 					{Port: 80, State: "open", Service: "HTTP"},
 				},
-				ClosedCount:  1,
+				ClosedCount:   1,
 				FilteredCount: 0,
 			},
 		},

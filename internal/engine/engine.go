@@ -1,0 +1,425 @@
+// Package engine runs native commands for the dashboard and the local GUI.
+// The CLI calls the same packages directly so its output stays stable.
+package engine
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"strconv"
+	"strings"
+	"time"
+
+	"github.com/ronikoz/atlas-recon/internal/config"
+	"github.com/ronikoz/atlas-recon/internal/conflict"
+	"github.com/ronikoz/atlas-recon/internal/dns"
+	"github.com/ronikoz/atlas-recon/internal/flight"
+	"github.com/ronikoz/atlas-recon/internal/geo"
+	"github.com/ronikoz/atlas-recon/internal/markets"
+	"github.com/ronikoz/atlas-recon/internal/osint"
+	"github.com/ronikoz/atlas-recon/internal/phone"
+	"github.com/ronikoz/atlas-recon/internal/recon"
+	"github.com/ronikoz/atlas-recon/internal/report"
+	"github.com/ronikoz/atlas-recon/internal/scanner"
+	"github.com/ronikoz/atlas-recon/internal/social"
+	"github.com/ronikoz/atlas-recon/internal/storage"
+	"github.com/ronikoz/atlas-recon/internal/suite"
+	"github.com/ronikoz/atlas-recon/internal/tools"
+	"github.com/ronikoz/atlas-recon/internal/war"
+	"github.com/ronikoz/atlas-recon/internal/web"
+)
+
+// Info describes a command the dashboard and GUI can show.
+type Info struct {
+	Name        string `json:"name"`
+	Description string `json:"description"`
+	NeedsTarget bool   `json:"needs_target"`
+	Hint        string `json:"hint"`
+	ArgsHint    string `json:"args_hint"`
+}
+
+// Request is one command invocation.
+type Request struct {
+	Command     string        `json:"command"`
+	Target      string        `json:"target"`
+	Ports       string        `json:"ports"`
+	Types       string        `json:"types"`
+	Limit       int           `json:"limit"`
+	Timeout     time.Duration `json:"-"`
+	TimeoutSec  int           `json:"timeout_sec"`
+	Insecure    bool          `json:"insecure"`
+	CIDR        string        `json:"cidr"`
+	Local       bool          `json:"local"`
+	Depth       int           `json:"depth"`
+	MaxPages    int           `json:"max_pages"`
+	MaxHosts    int           `json:"max_hosts"`
+	Inspect     bool          `json:"inspect"`
+	MapFormat   string        `json:"format"`
+	Radius      int           `json:"radius"`
+	Title       string        `json:"title"`
+	EnrichDNS   bool          `json:"enrich_dns"`
+	Suite       bool          `json:"suite"`
+	Category    string        `json:"category"`
+	Source      string        `json:"source"`
+	Engine      string        `json:"engine"`
+	NASAKey     string        `json:"nasa_key"`
+	Concurrency int           `json:"-"`
+	Config      config.Config `json:"-"`
+}
+
+// Result is text for a terminal and a typed payload for the GUI.
+type Result struct {
+	Text string `json:"text"`
+	Data any    `json:"data,omitempty"`
+}
+
+// Commands is the menu shared by the dashboard and the GUI.
+func Commands() []Info {
+	return []Info{
+		{Name: "scan", Description: "TCP connect scan", NeedsTarget: true, Hint: "example.com", ArgsHint: "--ports 22,80,443"},
+		{Name: "dns", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX"},
+		{Name: "web", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10"},
+		{Name: "recon", Description: "Subdomains from crt.sh", NeedsTarget: true, Hint: "example.com"},
+		{Name: "osint", Description: "Certificates, WHOIS, and DNS", NeedsTarget: true, Hint: "example.com", ArgsHint: "--enrich-dns"},
+		{Name: "osint suite", Description: "Optional external OSINT tools", NeedsTarget: true, Hint: "example.com", ArgsHint: "--category domain_dns"},
+		{Name: "phone", Description: "Phone number links", NeedsTarget: true, Hint: "+14155552671"},
+		{Name: "geo", Description: "Geocode a place", NeedsTarget: true, Hint: "Paris, France"},
+		{Name: "conflict", Description: "GDELT articles", NeedsTarget: true, Hint: "regional security", ArgsHint: "--limit 10"},
+		{Name: "markets", Description: "Polymarket events", NeedsTarget: true, Hint: "election", ArgsHint: "--limit 5"},
+		{Name: "social", Description: "Bluesky posts", NeedsTarget: true, Hint: "jay.bsky.team", ArgsHint: "--limit 10"},
+		{Name: "flight", Description: "OpenSky aircraft", NeedsTarget: true, Hint: "48.85,2.35", ArgsHint: "--radius 50"},
+		{Name: "war", Description: "ISW reports and map links", NeedsTarget: true, Hint: "48.4,31.1"},
+		{Name: "report", Description: "Markdown report from stored results", Hint: "", ArgsHint: "--title Weekly"},
+		{Name: "lan discover", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443"},
+		{Name: "lan crawl", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20"},
+		{Name: "lan map", Description: "Show the stored LAN map", Hint: "", ArgsHint: "--format markdown"},
+	}
+}
+
+// ApplyArgs copies a shell-style flag list onto req.
+func ApplyArgs(req *Request, args []string) {
+	for i := 0; i < len(args); i++ {
+		arg := args[i]
+		value := ""
+		if i+1 < len(args) && !strings.HasPrefix(args[i+1], "--") {
+			value = args[i+1]
+		}
+		switch {
+		case arg == "--ports" || strings.HasPrefix(arg, "--ports="):
+			req.Ports = flagValue(arg, value, &i)
+		case arg == "--types" || strings.HasPrefix(arg, "--types="):
+			req.Types = flagValue(arg, value, &i)
+		case arg == "--limit" || strings.HasPrefix(arg, "--limit="):
+			req.Limit = atoi(flagValue(arg, value, &i))
+		case arg == "--timeout" || strings.HasPrefix(arg, "--timeout="):
+			req.TimeoutSec = atoi(flagValue(arg, value, &i))
+		case arg == "--cidr" || strings.HasPrefix(arg, "--cidr="):
+			req.CIDR = flagValue(arg, value, &i)
+		case arg == "--depth" || strings.HasPrefix(arg, "--depth="):
+			req.Depth = atoi(flagValue(arg, value, &i))
+		case arg == "--max-pages" || strings.HasPrefix(arg, "--max-pages="):
+			req.MaxPages = atoi(flagValue(arg, value, &i))
+		case arg == "--max-hosts" || strings.HasPrefix(arg, "--max-hosts="):
+			req.MaxHosts = atoi(flagValue(arg, value, &i))
+		case arg == "--format" || strings.HasPrefix(arg, "--format="):
+			req.MapFormat = flagValue(arg, value, &i)
+		case arg == "--radius" || strings.HasPrefix(arg, "--radius="):
+			req.Radius = atoi(flagValue(arg, value, &i))
+		case arg == "--title" || strings.HasPrefix(arg, "--title="):
+			req.Title = flagValue(arg, value, &i)
+		case arg == "--category" || strings.HasPrefix(arg, "--category="):
+			req.Category = flagValue(arg, value, &i)
+		case arg == "--source" || strings.HasPrefix(arg, "--source="):
+			req.Source = flagValue(arg, value, &i)
+		case arg == "--engine" || strings.HasPrefix(arg, "--engine="):
+			req.Engine = flagValue(arg, value, &i)
+		case arg == "--local":
+			req.Local = true
+		case arg == "--insecure":
+			req.Insecure = true
+		case arg == "--enrich-dns":
+			req.EnrichDNS = true
+		case arg == "--suite":
+			req.Suite = true
+		case arg == "--inspect":
+			req.Inspect = true
+		}
+	}
+}
+
+func flagValue(arg, next string, i *int) string {
+	if value, ok := strings.CutPrefix(arg, strings.Split(arg, "=")[0]+"="); ok && strings.Contains(arg, "=") {
+		return value
+	}
+	if next != "" {
+		*i++
+	}
+	return next
+}
+
+func atoi(s string) int {
+	n, _ := strconv.Atoi(s)
+	return n
+}
+
+// Execute runs one native command.
+func Execute(ctx context.Context, req Request, progress func(string)) (Result, error) {
+	if progress == nil {
+		progress = func(string) {}
+	}
+	req.Command = strings.TrimSpace(req.Command)
+	if req.Timeout <= 0 && req.TimeoutSec > 0 {
+		req.Timeout = time.Duration(req.TimeoutSec) * time.Second
+	}
+	if req.Timeout <= 0 && req.Config.Timeouts.CommandSeconds > 0 {
+		req.Timeout = time.Duration(req.Config.Timeouts.CommandSeconds) * time.Second
+	}
+	if req.Timeout <= 0 {
+		req.Timeout = 30 * time.Second
+	}
+	if req.Concurrency <= 0 {
+		req.Concurrency = req.Config.Concurrency
+	}
+	if req.Concurrency <= 0 {
+		req.Concurrency = 8
+	}
+	cctx, cancel := context.WithTimeout(ctx, req.Timeout)
+	defer cancel()
+	progress("running " + req.Command)
+	var (
+		result Result
+		err    error
+	)
+	switch req.Command {
+	case "scan":
+		result, err = runScan(cctx, req)
+	case "dns":
+		result, err = runDNS(req)
+	case "web":
+		result, err = runWeb(req)
+	case "recon":
+		result, err = runRecon(cctx, req)
+	case "osint":
+		result, err = runOsint(cctx, req)
+	case "osint suite":
+		result, err = runSuite(cctx, req)
+	case "phone":
+		result, err = runPhone(req)
+	case "geo":
+		result, err = runGeo(cctx, req)
+	case "conflict":
+		result, err = runConflict(cctx, req)
+	case "markets":
+		result, err = runMarkets(cctx, req)
+	case "social":
+		result, err = runSocial(cctx, req)
+	case "flight":
+		result, err = runFlight(cctx, req)
+	case "war":
+		result, err = runWar(cctx, req)
+	case "report":
+		result, err = runReport(req)
+	case "lan discover":
+		result, err = runDiscover(req, progress)
+	case "lan crawl":
+		result, err = runCrawl(req, progress)
+	case "lan map":
+		result, err = runMap(req)
+	default:
+		return Result{}, fmt.Errorf("unknown command %q", req.Command)
+	}
+	if err != nil {
+		return result, err
+	}
+	for _, line := range strings.Split(strings.TrimRight(result.Text, "\n"), "\n") {
+		if line != "" {
+			progress(line)
+		}
+	}
+	save(req, result)
+	return result, nil
+}
+
+func runScan(ctx context.Context, req Request) (Result, error) {
+	if strings.EqualFold(req.Engine, "nmap") {
+		text, err := tools.Nmap(ctx, req.Target, req.Ports, req.Timeout)
+		return Result{Text: text + "\n", Data: map[string]string{"output": text}}, err
+	}
+	ports, err := scanner.ParsePorts(req.Ports)
+	if err != nil {
+		return Result{}, err
+	}
+	sc := scanner.NewScanner(req.Timeout, req.Concurrency)
+	scan := sc.ScanHost(req.Target, ports)
+	var b strings.Builder
+	fmt.Fprintf(&b, "Scan Results for %s\n", scan.Host)
+	if scan.Error != "" {
+		fmt.Fprintf(&b, "Error: %s\n", scan.Error)
+	}
+	open := 0
+	for _, port := range scan.Ports {
+		if port.State == "open" {
+			open++
+			fmt.Fprintf(&b, "Port %d: %s (%s)", port.Port, port.State, port.Service)
+			if port.Banner != "" {
+				fmt.Fprintf(&b, " banner=%q", port.Banner)
+			}
+			b.WriteString("\n")
+		}
+	}
+	fmt.Fprintf(&b, "Summary: %d open, %d closed/filtered\n", open, len(scan.Ports)-open)
+	return Result{Text: b.String(), Data: scan}, nil
+}
+
+func runDNS(req Request) (Result, error) {
+	types := splitTypes(req.Types)
+	records, err := dns.LookupWithRetry(req.Target, types, 3)
+	if err != nil {
+		return Result{}, err
+	}
+	payload := map[string]any{"records": records}
+	return Result{Text: dns.FormatRecords(records), Data: payload}, nil
+}
+
+func runWeb(req Request) (Result, error) {
+	probe, err := web.Probe(req.Target, web.ProbeOptions{Timeout: req.Timeout, Insecure: req.Insecure})
+	if err != nil {
+		return Result{}, err
+	}
+	if probe.Error != "" {
+		return Result{Text: web.FormatProbe(probe), Data: probe}, fmt.Errorf("%s", probe.Error)
+	}
+	return Result{Text: web.FormatProbe(probe), Data: probe}, nil
+}
+
+func runRecon(ctx context.Context, req Request) (Result, error) {
+	out, err := recon.Enumerate(ctx, req.Target)
+	return Result{Text: recon.Format(out), Data: out}, err
+}
+
+func runOsint(ctx context.Context, req Request) (Result, error) {
+	out, err := osint.Lookup(ctx, req.Target, osint.Options{
+		EnrichDNS: req.EnrichDNS,
+		Limit:     req.Limit,
+		WhoisBin:  req.Config.Paths.Whois,
+		Timeout:   req.Timeout,
+	})
+	return Result{Text: osint.Format(out), Data: out}, err
+}
+
+func runSuite(ctx context.Context, req Request) (Result, error) {
+	if req.Category == "list" || req.Target == "list" {
+		return Result{Text: suite.ListText(), Data: suite.Sources()}, nil
+	}
+	out, err := suite.Run(ctx, req.Category, req.Source, suite.Input{
+		Target:  req.Target,
+		Timeout: req.Timeout,
+		Limit:   req.Limit,
+	})
+	return Result{Text: suite.Format(out), Data: out}, err
+}
+
+func runPhone(req Request) (Result, error) {
+	out := phone.Analyze(req.Target)
+	if !out.Valid {
+		return Result{Text: phone.Format(out), Data: out}, fmt.Errorf("%s", out.Error)
+	}
+	return Result{Text: phone.Format(out), Data: out}, nil
+}
+
+func runGeo(ctx context.Context, req Request) (Result, error) {
+	key := req.NASAKey
+	if key == "" {
+		key = req.Config.APIKeys["nasa"]
+	}
+	out, err := geo.Search(ctx, req.Target, key)
+	return Result{Text: geo.Format(out), Data: out}, err
+}
+
+func runConflict(ctx context.Context, req Request) (Result, error) {
+	out, err := conflict.Search(ctx, req.Target, req.Limit)
+	return Result{Text: conflict.Format(out), Data: out}, err
+}
+
+func runMarkets(ctx context.Context, req Request) (Result, error) {
+	out, err := markets.Search(ctx, req.Target, req.Limit)
+	return Result{Text: markets.Format(out), Data: out}, err
+}
+
+func runSocial(ctx context.Context, req Request) (Result, error) {
+	out, err := social.Search(ctx, req.Target, req.Limit)
+	return Result{Text: social.Format(out), Data: out}, err
+}
+
+func runFlight(ctx context.Context, req Request) (Result, error) {
+	out, err := flight.Search(ctx, req.Target, req.Radius)
+	return Result{Text: flight.Format(out), Data: out}, err
+}
+
+func runWar(ctx context.Context, req Request) (Result, error) {
+	out, err := war.Search(ctx, req.Target, req.Limit)
+	return Result{Text: war.Format(out), Data: out}, err
+}
+
+func runReport(req Request) (Result, error) {
+	if !req.Config.Storage.Enabled || req.Config.Storage.ResultsDB == "" {
+		return Result{}, fmt.Errorf("results storage is disabled")
+	}
+	store, err := storage.Open(req.Config.Storage.ResultsDB, req.Config.Storage.MaxRecords)
+	if err != nil {
+		return Result{}, err
+	}
+	defer store.Close()
+	limit := req.Limit
+	if limit <= 0 {
+		limit = 20
+	}
+	records, err := store.ListRecords(storage.ListOptions{Limit: limit})
+	if err != nil {
+		return Result{}, err
+	}
+	doc := report.Generate(req.Title, records, time.Now())
+	return Result{Text: doc.Body, Data: doc}, nil
+}
+
+func splitTypes(raw string) []string {
+	if strings.TrimSpace(raw) == "" {
+		raw = "A,AAAA,MX,NS,TXT,CNAME"
+	}
+	parts := strings.Split(raw, ",")
+	out := make([]string, 0, len(parts))
+	for _, part := range parts {
+		part = strings.TrimSpace(part)
+		if part != "" {
+			out = append(out, strings.ToUpper(part))
+		}
+	}
+	return out
+}
+
+func save(req Request, result Result) {
+	if !req.Config.Storage.Enabled || req.Config.Storage.ResultsDB == "" || result.Data == nil {
+		return
+	}
+	payload, err := json.Marshal(result.Data)
+	if err != nil {
+		return
+	}
+	store, err := storage.Open(req.Config.Storage.ResultsDB, req.Config.Storage.MaxRecords)
+	if err != nil {
+		return
+	}
+	defer store.Close()
+	now := time.Now()
+	_ = store.SaveRecord(storage.Record{
+		ID:         fmt.Sprintf("%s-%d", strings.ReplaceAll(req.Command, " ", "-"), now.UnixNano()),
+		Kind:       req.Command,
+		Command:    req.Command,
+		Args:       []string{req.Target},
+		StartedAt:  now,
+		FinishedAt: now,
+		Status:     "success",
+		Stdout:     result.Text,
+		Payload:    string(payload),
+	})
+}

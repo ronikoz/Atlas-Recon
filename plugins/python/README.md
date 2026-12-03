@@ -1,8 +1,6 @@
-# Python Plugins
+# Python plugins (not used by the binary)
 
-This directory contains the source Python plugins embedded into the Atlas-Recon Go binary.
-
-`./build.sh` copies these files into `internal/plugins/python/` before compiling so the binary can extract and run them from the operating system's user cache directory.
+These scripts are the previous command implementations. `ct`, the dashboard, and `ct gui` run the Go packages under `internal/` and do not execute this directory.
 
 ## Dependency Handling
 

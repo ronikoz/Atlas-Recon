@@ -1,0 +1,158 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Atlas-Recon</title>
+  <style>
+    :root { color-scheme: dark; --bg:#121417; --panel:#1c2026; --line:#2c333c; --text:#e7ecf1; --muted:#9aa6b2; --accent:#7eb6ff; }
+    * { box-sizing: border-box; }
+    body { margin: 0; font: 15px/1.45 "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    header { padding: 16px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; align-items: baseline; }
+    header p { margin: 0; color: var(--muted); }
+    main { display: grid; grid-template-columns: 240px 1fr; min-height: calc(100vh - 62px); }
+    nav { border-right: 1px solid var(--line); padding: 8px; }
+    nav button { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border: 0; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+    nav button.active, nav button:hover { background: var(--panel); }
+    section { padding: 20px; }
+    label { display: block; margin: 10px 0 4px; color: var(--muted); }
+    input, select { width: min(520px, 100%); background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+    .row { display: flex; gap: 12px; flex-wrap: wrap; align-items: end; }
+    button.run { background: var(--accent); color: #102033; border: 0; border-radius: 6px; padding: 9px 14px; font-weight: 650; cursor: pointer; }
+    pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-height: 160px; }
+    table { width: 100%; border-collapse: collapse; }
+    th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 6px 8px; vertical-align: top; }
+    .tabs { display: flex; gap: 8px; margin-bottom: 12px; }
+    .tabs button { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
+    .hidden { display: none; }
+  </style>
+</head>
+<body>
+  <header>
+    <strong>Atlas-Recon</strong>
+    <p>Local interface. Commands run on this machine.</p>
+  </header>
+  <main>
+    <nav id="menu"></nav>
+    <section>
+      <div class="tabs">
+        <button id="tab-run" type="button">Run</button>
+        <button id="tab-results" type="button">Results</button>
+        <button id="tab-map" type="button">LAN map</button>
+      </div>
+      <div id="view-run">
+        <h1 id="title">Scan</h1>
+        <p id="desc"></p>
+        <form id="form">
+          <label for="target">Target</label>
+          <input id="target" name="target" autocomplete="off">
+          <div class="row">
+            <div>
+              <label for="ports">Ports</label>
+              <input id="ports" placeholder="80,443">
+            </div>
+            <div>
+              <label for="types">DNS types</label>
+              <input id="types" placeholder="A,AAAA,MX">
+            </div>
+            <div>
+              <label for="limit">Limit</label>
+              <input id="limit" inputmode="numeric" placeholder="10">
+            </div>
+          </div>
+          <label><input id="local" type="checkbox"> Use local network interfaces</label>
+          <p><button class="run" type="submit">Run</button></p>
+        </form>
+        <pre id="output">Choose a command and run it.</pre>
+      </div>
+      <div id="view-results" class="hidden"></div>
+      <div id="view-map" class="hidden"><pre id="map">Loading map…</pre></div>
+    </section>
+  </main>
+  <script>
+    const menu = document.querySelector("#menu");
+    const form = document.querySelector("#form");
+    const output = document.querySelector("#output");
+    let current = "scan";
+    let commands = [];
+
+    function show(name) {
+      for (const id of ["run", "results", "map"]) {
+        document.querySelector("#view-" + id).classList.toggle("hidden", id !== name);
+      }
+      if (name === "results") loadResults();
+      if (name === "map") loadMap();
+    }
+    document.querySelector("#tab-run").onclick = () => show("run");
+    document.querySelector("#tab-results").onclick = () => show("results");
+    document.querySelector("#tab-map").onclick = () => show("map");
+
+    function select(cmd) {
+      current = cmd.name;
+      document.querySelector("#title").textContent = cmd.name;
+      document.querySelector("#desc").textContent = cmd.description;
+      document.querySelector("#target").placeholder = cmd.hint || "";
+      document.querySelector("#target").required = !!cmd.needs_target;
+      for (const button of menu.querySelectorAll("button")) {
+        button.classList.toggle("active", button.dataset.name === cmd.name);
+      }
+      show("run");
+    }
+
+    async function loadCommands() {
+      commands = await (await fetch("/api/commands")).json();
+      menu.innerHTML = "";
+      for (const cmd of commands) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.textContent = cmd.name;
+        button.dataset.name = cmd.name;
+        button.onclick = () => select(cmd);
+        menu.appendChild(button);
+      }
+      select(commands[0]);
+    }
+
+    form.onsubmit = async (event) => {
+      event.preventDefault();
+      output.textContent = "Running…";
+      const body = {
+        command: current,
+        target: document.querySelector("#target").value.trim(),
+        ports: document.querySelector("#ports").value.trim(),
+        types: document.querySelector("#types").value.trim(),
+        limit: Number(document.querySelector("#limit").value || 0),
+        local: document.querySelector("#local").checked
+      };
+      const response = await fetch("/api/run", {method: "POST", headers: {"Content-Type": "application/json"}, body: JSON.stringify(body)});
+      const payload = await response.json();
+      output.textContent = payload.text || payload.error || "No output.";
+    };
+
+    async function loadResults() {
+      const view = document.querySelector("#view-results");
+      const rows = await (await fetch("/api/results")).json();
+      if (!rows.length) { view.textContent = "No stored results."; return; }
+      const table = document.createElement("table");
+      table.innerHTML = "<tr><th>When</th><th>Command</th><th>Status</th><th>ID</th></tr>";
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        tr.innerHTML = "<td></td><td></td><td></td><td></td>";
+        tr.children[0].textContent = row.started_at || "";
+        tr.children[1].textContent = row.command || "";
+        tr.children[2].textContent = row.status || "";
+        tr.children[3].textContent = row.id || "";
+        table.appendChild(tr);
+      }
+      view.replaceChildren(table);
+    }
+
+    async function loadMap() {
+      const payload = await (await fetch("/api/map")).json();
+      document.querySelector("#map").textContent = payload.markdown || "No LAN map stored yet.";
+    }
+
+    loadCommands().catch((err) => { output.textContent = String(err); });
+  </script>
+</body>
+</html>

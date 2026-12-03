@@ -6,6 +6,11 @@ builds:
     main: ./cmd/ct
     env:
       - CGO_ENABLED=0
+    ldflags:
+      - -s -w
+      - -X github.com/ronikoz/atlas-recon/internal/version.Version={{ .Version }}
+      - -X github.com/ronikoz/atlas-recon/internal/version.Commit={{ .Commit }}
+      - -X github.com/ronikoz/atlas-recon/internal/version.Date={{ .Date }}
     goos:
       - linux
       - windows

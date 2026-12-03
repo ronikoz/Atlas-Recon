@@ -1,32 +1,25 @@
 package plugins
 
 import (
-	"bytes"
-	"embed"
 	"fmt"
-	"io/fs"
 	"os"
 	"path/filepath"
 	"strings"
 	"sync"
 )
 
-//go:embed python/*
-var pluginFS embed.FS
+// Python plugins are no longer embedded. Lookups still find scripts on disk
+// for anyone invoking the compatibility runner directly.
 
 var (
 	cacheDir string
 	cacheMu  sync.Mutex
 )
 
-// CacheDir returns the OS-specific cache directory used for extracted plugins.
+// CacheDir returns the OS-specific cache directory previously used for plugins.
 func CacheDir() (string, error) {
 	cacheMu.Lock()
 	defer cacheMu.Unlock()
-	return cacheDirLocked()
-}
-
-func cacheDirLocked() (string, error) {
 	if cacheDir != "" {
 		return cacheDir, nil
 	}
@@ -41,76 +34,41 @@ func cacheDirLocked() (string, error) {
 	return cacheDir, nil
 }
 
-// GetPluginPath returns the path to a plugin script, extracting it from
-// the embedded filesystem if necessary.
+// GetPluginPath returns a plugin script from the source tree or beside the executable.
 func GetPluginPath(name string) (string, error) {
-	// First, try to find it in the filesystem (development mode)
-	rel := filepath.Join("plugins", "python", name)
-	if _, err := os.Stat(rel); err == nil {
-		return rel, nil
-	}
-
-	// Try relative to executable (production mode before embedding was available)
-	exe, err := os.Executable()
-	if err == nil {
-		exePath := filepath.Dir(exe)
-		absPath := filepath.Join(exePath, "plugins", "python", name)
-		if _, err := os.Stat(absPath); err == nil {
-			return absPath, nil
-		}
-	}
-
-	// Extract from embedded filesystem
-	return extractPlugin(name)
-}
-
-func extractPlugin(name string) (string, error) {
 	safeName := filepath.Base(name)
-	if safeName == "." || safeName == "" || safeName != name || strings.Contains(name, "..") || strings.Contains(name, "\\") {
+	if safeName == "." || safeName == "" || strings.Contains(name, "..") {
 		return "", fmt.Errorf("invalid plugin name: %s", name)
 	}
-
-	cacheMu.Lock()
-	defer cacheMu.Unlock()
-	dir, err := cacheDirLocked()
-	if err != nil {
-		return "", err
+	candidates := []string{
+		filepath.Join("plugins", "python", safeName),
+		safeName,
 	}
-
-	// Read the embedded file
-	data, err := fs.ReadFile(pluginFS, filepath.Join("python", safeName))
-	if err != nil {
-		return "", fmt.Errorf("plugin not found: %s", name)
+	if exe, err := os.Executable(); err == nil {
+		candidates = append(candidates, filepath.Join(filepath.Dir(exe), "plugins", "python", safeName))
 	}
-
-	// Write to cache
-	cachePath := filepath.Join(dir, safeName)
-
-	// Check if already extracted and up-to-date
-	if existingData, err := os.ReadFile(cachePath); err == nil {
-		if bytes.Equal(data, existingData) {
-			return cachePath, nil
+	for _, candidate := range candidates {
+		if _, err := os.Stat(candidate); err == nil {
+			return candidate, nil
 		}
 	}
-
-	if err := os.WriteFile(cachePath, data, 0700); err != nil {
-		return "", fmt.Errorf("failed to extract plugin: %w", err)
-	}
-
-	return cachePath, nil
+	return "", fmt.Errorf("plugin not found: %s", name)
 }
 
-// ListPlugins returns a list of all available plugins
+// ListPlugins returns Python scripts in plugins/python when that directory exists.
 func ListPlugins() ([]string, error) {
-	var plugins []string
-	err := fs.WalkDir(pluginFS, "python", func(path string, d fs.DirEntry, err error) error {
-		if err != nil {
-			return err
+	entries, err := os.ReadDir(filepath.Join("plugins", "python"))
+	if err != nil {
+		if os.IsNotExist(err) {
+			return nil, nil
 		}
-		if !d.IsDir() && filepath.Ext(path) == ".py" {
-			plugins = append(plugins, filepath.Base(path))
+		return nil, err
+	}
+	var names []string
+	for _, entry := range entries {
+		if !entry.IsDir() && filepath.Ext(entry.Name()) == ".py" {
+			names = append(names, entry.Name())
 		}
-		return nil
-	})
-	return plugins, err
+	}
+	return names, nil
 }

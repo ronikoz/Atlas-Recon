@@ -4,7 +4,6 @@ Atlas-Recon is an open-source command-line toolkit for authorized network scanni
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.24+-blue)](https://go.dev/)
-[![Python Version](https://img.shields.io/badge/Python-3.9+-green)](https://www.python.org/)
 [![Tests](https://img.shields.io/badge/tests-77+-brightgreen)]()
 [![Status](https://img.shields.io/badge/Status-In%20Development-orange)]()
 
@@ -25,24 +24,22 @@ By using Atlas-Recon, you are responsible for complying with applicable laws, ob
 
 Atlas-Recon is under active development. The codebase includes:
 
-- A Go CLI with 16 commands (15 original + `lan`).
-- **Native Go** implementations for `scan`, `dns`, `web`, and `lan discover` — no Python required.
-- Native concurrent TCP port scanner.
-- LAN discovery and bounded HTTP(S) crawling with graph export.
-- 14 embedded Python plugins for OSINT, geospatial, social, market, conflict, and reporting — with `--plugin` fallback on native commands.
-- Automatic extraction of embedded plugins and Python virtual environment management.
-- Optional SQLite result storage with auto-pruning.
-- Structured JSON output for automation.
-- A terminal dashboard built with Bubble Tea.
+- A Go CLI. Every command runs in Go.
+- Native concurrent TCP port scanning, with an optional `nmap` engine when `nmap` is installed.
+- DNS lookups, including PTR, with retries.
+- HTTP(S) probing and a bounded LAN crawler with graph export.
+- OSINT, geocoding, phone parsing, conflict, markets, social, flight, and war commands.
+- Optional external OSINT tools (`ct osint --suite`) when those programs are installed.
+- Optional SQLite result storage and a Markdown report built from it.
+- A terminal dashboard and a local graphical interface (`ct gui`).
 
-Python 3.9+ is only needed for plugin-backed commands. `scan`, `dns`, `web`, `dashboard`, `results`, and `lan` run entirely in Go.
+Python is not required.
 
 ## Quick Start
 
 ### Prerequisites
 
 - Go 1.24+
-- Python 3.9+ (only for plugin-backed commands)
 - A Unix-like shell for `build.sh`
 
 ### Build
@@ -80,9 +77,12 @@ go build -o ct ./cmd/ct
 ./ct lan crawl --cidr [IP_ADDRESS]/24 --ports 80,443 --depth 1 --max-pages 100 --json
 ./ct lan map --format markdown
 
-# OSINT and reconnaissance (Python plugins)
+# OSINT and reconnaissance
 ./ct osint example.com
 ./ct recon example.com
+
+# Local graphical interface
+./ct gui
 
 # Geospatial and intelligence workflows
 ./ct geo "Paris, France"
@@ -110,24 +110,27 @@ go build -o ct ./cmd/ct
 
 | Command | Purpose | Backend |
 | --- | --- | --- |
-| `scan` | Concurrent TCP port scanning | Native Go |
-| `dns` | DNS record lookup (A, AAAA, MX, NS, TXT, CNAME) | Native Go · `--plugin` for Python fallback |
-| `web` | HTTP/HTTPS probing with TLS extraction | Native Go · `--plugin` for Python fallback |
-| `lan discover` | LAN host and service discovery | Native Go |
-| `lan crawl` | Bounded LAN web crawler | Native Go |
-| `lan map` | Graph export (JSON, Markdown, DOT) | Native Go |
-| `dashboard` | Interactive terminal UI | Native Go |
-| `results` | List, prune, or clear stored results | Native Go |
-| `osint` | Domain OSINT lookup | Python plugin |
-| `recon` | Subdomain reconnaissance | Python plugin |
-| `report` | Generate reports from results | Python plugin |
-| `phone` | Phone-number OSINT | Python plugin |
-| `geo` | Geocoding and precision assessment | Python plugin |
-| `conflict` | Conflict/event intelligence (GDELT) | Python plugin |
-| `markets` | Prediction market sentiment (Polymarket) | Python plugin |
-| `social` | Bluesky/social pulse lookup | Python plugin |
-| `flight` | OpenSky-backed aircraft lookup | Python plugin |
-| `war` | War intelligence summaries (ISW) | Python plugin |
+| `scan` | Concurrent TCP port scanning (`--engine nmap` if nmap is installed) | Go |
+| `dns` | DNS lookup, including PTR | Go |
+| `web` | HTTP/HTTPS probing with TLS extraction | Go |
+| `lan discover` | LAN host and service discovery | Go |
+| `lan crawl` | Bounded LAN web crawler | Go |
+| `lan map` | Graph export (JSON, Markdown, DOT) | Go |
+| `dashboard` | Terminal UI. Every action calls the Go engine | Go |
+| `gui` | Local graphical interface at 127.0.0.1 | Go |
+| `results` | List, prune, or clear stored results | Go |
+| `report` | Markdown report from stored results | Go |
+| `osint` | Certificates, WHOIS, and optional DNS enrichment | Go |
+| `osint --suite` | Optional external tools when they are installed | Go |
+| `recon` | Subdomain reconnaissance via crt.sh | Go |
+| `phone` | Phone-number parsing and search links | Go |
+| `geo` | Geocoding and precision assessment | Go |
+| `conflict` | Conflict articles (GDELT) | Go |
+| `markets` | Prediction market events (Polymarket) | Go |
+| `social` | Bluesky posts | Go |
+| `flight` | OpenSky aircraft near a place | Go |
+| `war` | ISW report titles and map links | Go |
+| `version` | Print the build version | Go |
 
 ## JSON Output
 
@@ -141,23 +144,14 @@ Commands support `--json` for structured output. The canonical schema reference 
 | `lan discover` | `crawl.DiscoveryResult` — CIDR, hosts, open ports, services |
 | `lan crawl` | `{"scan_id": "...", "pages": [...], "links": [...]}` |
 | `results` | Array of `storage.Record` |
-| Plugin commands | `runner.Result` — universal envelope with stdout/stderr/timing |
+| `recon`, `osint`, `phone`, `geo`, `conflict`, `markets`, `social`, `flight`, `war`, `report` | Typed JSON for that command |
 
-Plugin-backed commands return the `runner.Result` envelope:
+`ct recon example.com --json` returns the command payload directly:
 
 ```json
 {
-  "id": "dns-a1b2c3d4-...",
-  "command": "python3",
-  "args": ["/path/to/plugin.py", "example.com"],
-  "started_at": "2026-01-21T10:00:00Z",
-  "finished_at": "2026-01-21T10:00:05Z",
-  "duration_ms": 5000,
-  "exit_code": 0,
-  "status": "success",
-  "stdout": "command output here",
-  "stderr": "",
-  "error": ""
+  "domain": "example.com",
+  "subdomains": ["api.example.com", "www.example.com"]
 }
 ```
 
@@ -205,46 +199,45 @@ internal/dns/               Native DNS resolver (stdlib)
 internal/web/               Native HTTP/HTTPS probe + TLS extraction
 internal/crawl/             LAN discovery, service inspection, scope management
 internal/graph/             LAN graph model, SQLite store, map exporters
-internal/plugins/           Embedded plugin discovery and extraction
-internal/runner/            Python runner, dependency setup, job queue
+internal/engine/            Command runner used by the dashboard and GUI
+internal/gui/               Local graphical interface
+internal/recon/             crt.sh subdomain lookup
+internal/osint/             Domain OSINT
+internal/suite/             Optional external OSINT tools
+internal/report/            Markdown reports from stored results
+internal/geo/               Nominatim geocoding
+internal/phone/             Phone number parsing
+internal/conflict/          GDELT client
+internal/markets/           Polymarket client
+internal/social/            Bluesky client
+internal/flight/            OpenSky client
+internal/war/               ISW feed and map links
+internal/httpclient/        Shared HTTP client and public-API rate limit
+internal/runner/            Job queue used by the dashboard
 internal/storage/           SQLite result storage
 internal/tui/               Bubble Tea terminal dashboard
-plugins/python/             Source Python plugins
-scripts/                    Build and sync helpers
-tests/                      Python plugin tests
 ```
 
-## Plugin System
+## Optional external tools
 
-- Source plugins live in `plugins/python/`.
-- `scripts/sync_plugins.sh` copies source plugins into `internal/plugins/python/` for Go embedding.
-- `build.sh` runs the sync step before compiling.
-- Embedded plugins are extracted on demand into the OS user cache directory.
-- Python package dependencies are installed into an Atlas-Recon-managed virtual environment under the OS user cache directory.
-- Rebuild after adding or changing plugin source files.
+`ct osint --suite --category domain_dns example.com` runs programs such as `subfinder` or `amass` only when they are already installed. A missing program is reported as skipped. `ct scan --engine nmap` does the same for `nmap`.
 
-To add a plugin:
+`ct gui` serves the graphical interface on `127.0.0.1` and opens a browser. It refuses any other bind address.
 
-1. Add `plugins/python/your_plugin.py`.
-2. Implement command-line argument parsing and stable stdout/JSON behavior.
-3. Wire the plugin into `internal/cli/cli.go`.
-4. Run `./build.sh`.
-5. Add or update tests.
+The files under `plugins/python/` are the previous implementations. The CLI, dashboard, and GUI do not run them.
 
 ## Development
 
 ```bash
-go test ./...                    # Go tests (77+ across 8 packages)
-python -m pytest -q              # Python plugin tests
-go build ./...                   # Compile check
+go test ./...
+go build ./...
 ```
 
 Before submitting changes:
 
 - Run `gofmt` on Go files.
-- Run Go tests for Go changes.
-- Run Python tests for plugin changes.
-- Keep plugin behavior stable for both human-readable and JSON output.
+- Run Go tests.
+- Keep human-readable and `--json` output stable.
 
 ## Roadmap
 
@@ -254,10 +247,10 @@ Before submitting changes:
 | Native DNS + Web modules | ✅ |
 | LAN discovery + HTTP inspection | ✅ |
 | Graph model + exporters (JSON/Markdown/DOT) | ✅ |
-| Bounded LAN crawler | ✅ initial |
-| TUI LAN integration | Next |
-| Native replacements for remaining Python plugins | Planned |
-| Rate limiter, HTTP client factory, version embedding | Planned |
+| Bounded LAN crawler | ✅ |
+| Dashboard and GUI on the Go engine | ✅ |
+| Native replacements for the former Python commands | ✅ |
+| Rate limiter, HTTP client, version command | ✅ |
 
 See [docs/plans/](./docs/plans/) for detailed implementation plans and the [comprehensive tasks document](./docs/plans/2026-05-19-comprehensive-tasks.md).
 

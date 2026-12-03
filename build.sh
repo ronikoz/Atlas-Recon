@@ -1,31 +1,18 @@
 #!/bin/bash
-# Build script for Atlas-Recon with embedded plugins
-# This script ensures Python plugins are copied to the internal directory
-# for embedding into the binary
+# Build the Atlas-Recon binary. Commands run in Go; Python is not required.
 
 set -e
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-PROJECT_ROOT="$SCRIPT_DIR"
+cd "$SCRIPT_DIR"
 
-echo "🔨 Building Atlas-Recon with embedded plugins..."
-
-# Step 1: Sync Python plugins from source of truth
-"$PROJECT_ROOT/scripts/sync_plugins.sh"
-
-# Step 2: Build the binary
-echo "🏗️  Building binary..."
-cd "$PROJECT_ROOT"
+echo "Building Atlas-Recon..."
 go build -o ct ./cmd/ct
 
-# Step 3: Report success
 BINARY_SIZE=$(du -h ct | cut -f1)
-echo "✅ Build successful!"
-echo "📊 Binary size: $BINARY_SIZE"
-echo "📍 Location: $PROJECT_ROOT/ct"
-echo ""
-echo "ℹ️  Plugins are embedded in the binary and will be extracted to the OS user cache directory."
-echo ""
-echo "🚀 You can now run the binary from any directory:"
-echo "   $PROJECT_ROOT/ct scan example.com"
-echo "   /path/to/ct dns example.com"
+echo "Build successful"
+echo "Binary size: $BINARY_SIZE"
+echo "Location: $SCRIPT_DIR/ct"
+echo
+echo "  $SCRIPT_DIR/ct --help"
+echo "  $SCRIPT_DIR/ct gui"

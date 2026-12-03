@@ -9,7 +9,7 @@ Thanks for taking the time to contribute.
 
 ## Development setup
 - Go 1.24+ recommended.
-- Python 3.9+ for plugins.
+- Go 1.24+. Python is not required.
 
 ## Pull request guidelines
 - Keep changes focused and scoped.
@@ -19,7 +19,7 @@ Thanks for taking the time to contribute.
 
 ## Code style
 - Go: `gofmt` on changed files.
-- Python: follow PEP8 and keep plugin output stable.
+- Keep command output stable for both human-readable text and `--json`.
 
 ## Security
 If you believe you have found a security issue, please report it privately and do not open a public issue.

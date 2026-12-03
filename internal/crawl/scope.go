@@ -40,11 +40,11 @@ func IsPrivateRange(cidr *net.IPNet) bool {
 	}
 	// Check the network address against known private ranges.
 	privateCIDRs := []string{
-		"127.0.0.0/8",     // loopback + reserved
+		"127.0.0.0/8",    // loopback + reserved
 		"10.0.0.0/8",     // RFC 1918 class A
-		"172.16.0.0/12",   // RFC 1918 class B
-		"192.168.0.0/16",    // RFC 1918 class C
-		"169.254.0.0/16",  // link-local
+		"172.16.0.0/12",  // RFC 1918 class B
+		"192.168.0.0/16", // RFC 1918 class C
+		"169.254.0.0/16", // link-local
 	}
 	for _, private := range privateCIDRs {
 		_, pnet, err := net.ParseCIDR(private)
