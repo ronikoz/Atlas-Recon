@@ -1,9 +1,11 @@
 package gui
 
 import (
+	"encoding/json"
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"strings"
 	"testing"
 
@@ -32,8 +34,28 @@ func TestCommandsAndPhoneRun(t *testing.T) {
 	}
 	html, _ := io.ReadAll(page.Body)
 	page.Body.Close()
-	if !strings.Contains(string(html), "Atlas-Recon") {
-		t.Fatal("missing page")
+	pageText := string(html)
+	for _, marker := range []string{"Atlas-Recon", `id="fields"`, `id="result-filter"`, `id="version"`} {
+		if !strings.Contains(pageText, marker) {
+			t.Fatalf("page missing %s", marker)
+		}
+	}
+
+	ver, err := http.Get(srv.URL + "/api/version")
+	if err != nil {
+		t.Fatal(err)
+	}
+	raw, _ := io.ReadAll(ver.Body)
+	ver.Body.Close()
+	var info struct {
+		Version string `json:"version"`
+		Line    string `json:"line"`
+	}
+	if err := json.Unmarshal(raw, &info); err != nil {
+		t.Fatal(err)
+	}
+	if info.Version != "0.8.0" || !strings.Contains(info.Line, "Atlas-Recon 0.8.0") {
+		t.Fatalf("%s", raw)
 	}
 
 	resp, err := http.Post(srv.URL+"/api/run", "application/json", strings.NewReader(`{"command":"phone","target":"+14155552671"}`))
@@ -123,6 +145,40 @@ func TestSuiteCategoryAndPath(t *testing.T) {
 	}
 	if !strings.Contains(text, "exiftool") {
 		t.Fatal(text)
+	}
+}
+
+func TestResultsFilter(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Enabled = true
+	cfg.Storage.ResultsDB = filepath.Join(t.TempDir(), "results.db")
+	srv := httptest.NewServer(Handler(cfg))
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+"/api/run", "application/json", strings.NewReader(`{"command":"phone","target":"+14155552671"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+
+	phone, err := http.Get(srv.URL + "/api/results?command=phone")
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, _ := io.ReadAll(phone.Body)
+	phone.Body.Close()
+	if !strings.Contains(string(body), "+14155552671") || !strings.Contains(string(body), `"command": "phone"`) {
+		t.Fatal(string(body))
+	}
+
+	other, err := http.Get(srv.URL + "/api/results?command=dns")
+	if err != nil {
+		t.Fatal(err)
+	}
+	filtered, _ := io.ReadAll(other.Body)
+	other.Body.Close()
+	if strings.TrimSpace(string(filtered)) != "[]" {
+		t.Fatal(string(filtered))
 	}
 }
 

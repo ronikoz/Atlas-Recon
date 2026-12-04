@@ -36,6 +36,8 @@ type Info struct {
 	NeedsTarget bool     `json:"needs_target"`
 	Hint        string   `json:"hint"`
 	ArgsHint    string   `json:"args_hint"`
+	Group       string   `json:"group"`
+	Fields      []string `json:"fields"`
 	Categories  []string `json:"categories,omitempty"`
 }
 
@@ -79,23 +81,23 @@ type Result struct {
 // Commands is the menu shared by the dashboard and the GUI.
 func Commands() []Info {
 	return []Info{
-		{Name: "scan", Description: "TCP connect scan", NeedsTarget: true, Hint: "example.com", ArgsHint: "--ports 22,80,443"},
-		{Name: "dns", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX"},
-		{Name: "web", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10"},
-		{Name: "recon", Description: "Subdomains from crt.sh", NeedsTarget: true, Hint: "example.com"},
-		{Name: "osint", Description: "Certificates, WHOIS, and DNS", NeedsTarget: true, Hint: "example.com", ArgsHint: "--enrich-dns"},
-		{Name: "osint suite", Description: "Optional external OSINT tools", NeedsTarget: false, Hint: "example.com or a file path", ArgsHint: "--category leaks --path /tmp/repo", Categories: suite.Categories()},
-		{Name: "phone", Description: "Phone number links", NeedsTarget: true, Hint: "+14155552671"},
-		{Name: "geo", Description: "Geocode a place", NeedsTarget: true, Hint: "Paris, France"},
-		{Name: "conflict", Description: "GDELT articles", NeedsTarget: true, Hint: "regional security", ArgsHint: "--limit 10"},
-		{Name: "markets", Description: "Polymarket events", NeedsTarget: true, Hint: "election", ArgsHint: "--limit 5"},
-		{Name: "social", Description: "Bluesky posts", NeedsTarget: true, Hint: "jay.bsky.team", ArgsHint: "--limit 10"},
-		{Name: "flight", Description: "OpenSky aircraft", NeedsTarget: true, Hint: "48.85,2.35", ArgsHint: "--radius 50"},
-		{Name: "war", Description: "ISW reports and map links", NeedsTarget: true, Hint: "48.4,31.1"},
-		{Name: "report", Description: "Markdown report from stored results", Hint: "", ArgsHint: "--title Weekly"},
-		{Name: "lan discover", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443"},
-		{Name: "lan crawl", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20"},
-		{Name: "lan map", Description: "Show the stored LAN map", Hint: "", ArgsHint: "--format markdown"},
+		{Name: "scan", Group: "Network", Description: "TCP connect scan", NeedsTarget: true, Hint: "example.com", ArgsHint: "--ports 22,80,443", Fields: []string{"target", "ports", "engine", "timeout"}},
+		{Name: "dns", Group: "Network", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX", Fields: []string{"target", "types"}},
+		{Name: "web", Group: "Network", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10", Fields: []string{"target", "timeout", "insecure"}},
+		{Name: "recon", Group: "Recon", Description: "Subdomains from crt.sh", NeedsTarget: true, Hint: "example.com", Fields: []string{"target", "limit"}},
+		{Name: "osint", Group: "Recon", Description: "Certificates, WHOIS, and DNS", NeedsTarget: true, Hint: "example.com", ArgsHint: "--enrich-dns", Fields: []string{"target", "limit", "enrich_dns"}},
+		{Name: "osint suite", Group: "Recon", Description: "Optional external OSINT tools", NeedsTarget: false, Hint: "example.com or a file path", ArgsHint: "--category leaks --path /tmp/repo", Fields: []string{"target", "category", "source", "path", "repo", "limit"}, Categories: suite.Categories()},
+		{Name: "phone", Group: "Recon", Description: "Phone number links", NeedsTarget: true, Hint: "+14155552671", Fields: []string{"target"}},
+		{Name: "geo", Group: "Intelligence", Description: "Geocode a place", NeedsTarget: true, Hint: "Paris, France", Fields: []string{"target", "radius"}},
+		{Name: "conflict", Group: "Intelligence", Description: "GDELT articles", NeedsTarget: true, Hint: "regional security", ArgsHint: "--limit 10", Fields: []string{"target", "limit"}},
+		{Name: "markets", Group: "Intelligence", Description: "Polymarket events", NeedsTarget: true, Hint: "election", ArgsHint: "--limit 5", Fields: []string{"target", "limit"}},
+		{Name: "social", Group: "Intelligence", Description: "Bluesky posts", NeedsTarget: true, Hint: "jay.bsky.team", ArgsHint: "--limit 10", Fields: []string{"target", "limit"}},
+		{Name: "flight", Group: "Intelligence", Description: "OpenSky aircraft", NeedsTarget: true, Hint: "48.85,2.35", ArgsHint: "--radius 50", Fields: []string{"target", "radius"}},
+		{Name: "war", Group: "Intelligence", Description: "ISW reports and map links", NeedsTarget: true, Hint: "48.4,31.1", Fields: []string{"target", "limit"}},
+		{Name: "report", Group: "Reports", Description: "Markdown report from stored results", ArgsHint: "--title Weekly", Fields: []string{"title"}},
+		{Name: "lan discover", Group: "LAN", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443", Fields: []string{"target", "cidr", "ports", "local", "inspect", "max_hosts", "timeout"}},
+		{Name: "lan crawl", Group: "LAN", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20", Fields: []string{"target", "cidr", "ports", "depth", "max_pages", "max_hosts", "timeout"}},
+		{Name: "lan map", Group: "LAN", Description: "Show the stored LAN map", ArgsHint: "--format markdown", Fields: []string{"format"}},
 	}
 }
 

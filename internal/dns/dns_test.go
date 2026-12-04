@@ -107,6 +107,42 @@ func TestRecordsToJSONEmpty(t *testing.T) {
 	}
 }
 
+func TestLookupPTRAndRetry(t *testing.T) {
+	original := lookupAddr
+	lookupAddr = func(addr string) ([]string, error) {
+		return []string{"example.com."}, nil
+	}
+	t.Cleanup(func() { lookupAddr = original })
+	recs, err := Lookup("192.0.2.1", []string{"ptr"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].Type != "PTR" || recs[0].Value != "example.com." {
+		t.Fatalf("%+v", recs)
+	}
+	if _, err := Lookup("example.com", []string{"PTR"}); err == nil {
+		t.Fatal("expected PTR to reject a hostname")
+	}
+
+	calls := 0
+	originalIP := lookupIP
+	lookupIP = func(domain string) ([]net.IP, error) {
+		calls++
+		if calls == 1 {
+			return nil, fmt.Errorf("temporary")
+		}
+		return []net.IP{net.ParseIP("192.0.2.10")}, nil
+	}
+	t.Cleanup(func() { lookupIP = originalIP })
+	retried, err := LookupWithRetry("example.com", []string{"A"}, 2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if calls != 2 || len(retried) == 0 || retried[0].Type != "A" {
+		t.Fatalf("calls %d recs %+v", calls, retried)
+	}
+}
+
 func TestLookupUnsupportedType(t *testing.T) {
 	_, err := Lookup("cloudflare.com", []string{"SOA"})
 	if err == nil {

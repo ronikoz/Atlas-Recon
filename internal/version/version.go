@@ -3,7 +3,7 @@ package version
 
 // Set with -ldflags "-X github.com/ronikoz/atlas-recon/internal/version.Version=..."
 var (
-	Version = "dev"
+	Version = "0.8.0"
 	Commit  = ""
 	Date    = ""
 )

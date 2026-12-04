@@ -4,7 +4,7 @@ Atlas-Recon is an open-source command-line toolkit for authorized network scanni
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.24+-blue)](https://go.dev/)
-[![Tests](https://img.shields.io/badge/tests-77+-brightgreen)]()
+[![Version](https://img.shields.io/badge/version-0.8.0-blue)]()
 [![Status](https://img.shields.io/badge/Status-In%20Development-orange)]()
 
 ## Legal Disclaimer
@@ -19,6 +19,17 @@ This tool is provided for educational use and authorized security testing only. 
 | Training in lawful environments | Any criminal or harmful activity |
 
 By using Atlas-Recon, you are responsible for complying with applicable laws, obtaining written authorization where required, and limiting activity to approved targets.
+
+## Current version
+
+**0.8.0.** `ct version` prints `Atlas-Recon 0.8.0`. Release builds replace that line with the git commit and build date.
+
+Fixes in this version:
+
+- The local GUI rejects a cross-site browser request before it runs a command, and it accepts a run only when the body is `application/json`.
+- A multi-target `--json` run prints one JSON array. A single target still prints one JSON object.
+- `ct osint --suite` accepts `--path` and `--repo`, so exiftool, gitleaks, and trufflehog receive the file or repository they need.
+- The GUI shows only the inputs for the selected command, including suite category, path, and repository.
 
 ## Current Status
 
@@ -222,7 +233,7 @@ internal/tui/               Bubble Tea terminal dashboard
 
 `ct osint --suite --category domain_dns example.com` runs programs such as `subfinder` or `amass` only when they are already installed. A missing program is reported as skipped. `ct scan --engine nmap` does the same for `nmap`.
 
-`ct gui` serves the graphical interface on `127.0.0.1` and opens a browser. It refuses any other bind address.
+`ct gui` serves the graphical interface on `127.0.0.1` and opens a browser. The page groups commands, shows only the fields each command uses, and keeps stored results and the LAN map beside the run. It refuses any bind address that is not loopback, and it refuses a cross-site request.
 
 The files under `plugins/python/` are the previous implementations. The CLI, dashboard, and GUI do not run them.
 

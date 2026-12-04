@@ -467,6 +467,18 @@ func assertStoredPayload(t *testing.T, record storedRecord, command string, kind
 	}
 }
 
+func TestVersionPrintsBuildLine(t *testing.T) {
+	code, stdout, stderr := captureOutput(func() int {
+		return Execute([]string{"ct", "version"})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d stderr %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "Atlas-Recon 0.8.0") {
+		t.Fatal(stdout)
+	}
+}
+
 func TestPhoneTargetsFileJSONIsOneArray(t *testing.T) {
 	tempConfig(t, false, "")
 	path := filepath.Join(t.TempDir(), "numbers.txt")

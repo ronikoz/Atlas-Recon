@@ -19,6 +19,7 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/engine"
 	"github.com/ronikoz/atlas-recon/internal/graph"
 	"github.com/ronikoz/atlas-recon/internal/storage"
+	"github.com/ronikoz/atlas-recon/internal/version"
 )
 
 //go:embed static/*
@@ -35,6 +36,14 @@ func Handler(cfg config.Config) http.Handler {
 	mux.HandleFunc("/api/commands", protect(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, engine.Commands())
 	}))
+	mux.HandleFunc("/api/version", protect(func(w http.ResponseWriter, r *http.Request) {
+		writeJSON(w, map[string]string{
+			"version": version.Version,
+			"commit":  version.Commit,
+			"date":    version.Date,
+			"line":    version.String(),
+		})
+	}))
 	mux.HandleFunc("/api/results", protect(func(w http.ResponseWriter, r *http.Request) {
 		if !cfg.Storage.Enabled || cfg.Storage.ResultsDB == "" {
 			writeJSON(w, []any{})
@@ -46,10 +55,14 @@ func Handler(cfg config.Config) http.Handler {
 			return
 		}
 		defer store.Close()
-		records, err := store.ListRecords(storage.ListOptions{Limit: 30})
+		command := strings.TrimSpace(r.URL.Query().Get("command"))
+		records, err := store.ListRecords(storage.ListOptions{Limit: 50, Command: command})
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
+		}
+		if records == nil {
+			records = []storage.Record{}
 		}
 		writeJSON(w, records)
 	}))
