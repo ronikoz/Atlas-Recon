@@ -3,12 +3,11 @@ package tui
 import (
 	"context"
 	"fmt"
-	"path/filepath"
 	"strings"
 	"time"
 
 	"github.com/ronikoz/atlas-recon/internal/config"
-	"github.com/ronikoz/atlas-recon/internal/plugins"
+	"github.com/ronikoz/atlas-recon/internal/engine"
 	"github.com/ronikoz/atlas-recon/internal/runner"
 
 	"github.com/charmbracelet/bubbles/spinner"
@@ -22,7 +21,6 @@ import (
 type commandDef struct {
 	Name           string
 	Description    string
-	Script         string
 	RequiresTarget bool
 	TargetHint     string
 	ArgsHint       string
@@ -101,154 +99,27 @@ func Run(cfg config.Config) error {
 }
 
 func newModel(cfg config.Config, q *runner.Queue, cancel context.CancelFunc) model {
-	commands := []commandDef{
-		// Note: TUI scan runs the embedded scan_nmap.py plugin.
-		// The native Go scanner is only available via the CLI (ct scan).
-		{
-			Name:           "scan",
-			Description:    "TCP port scan (embedded plugin)",
-			Script:         "scan_nmap.py",
-			RequiresTarget: true,
-			TargetHint:     "example.com",
-			ArgsHint:       "--ports 80,443",
-		},
-		{
-			Name:           "dns",
-			Description:    "Query DNS records via dns_lookup.py",
-			Script:         "dns_lookup.py",
-			RequiresTarget: true,
-			TargetHint:     "example.com",
-			ArgsHint:       "--types A,AAAA,MX",
-		},
-		{
-			Name:           "osint",
-			Description:    "crt.sh + whois + DNS enrichment",
-			Script:         "osint_domain.py",
-			RequiresTarget: true,
-			TargetHint:     "example.com",
-			ArgsHint:       "--enrich-dns",
-		},
-		{
-			Name:           "osint suite",
-			Description:    "Multi-source OSINT (Arrow keys to cycle category)",
-			Script:         "osint_suite.py",
-			RequiresTarget: true,
-			TargetHint:     "domain/user/ip",
-			ArgsHint:       "--username alice",
-			ArgsOptions: []string{
+	var commands []commandDef
+	for _, info := range engine.Commands() {
+		cmd := commandDef{
+			Name:           info.Name,
+			Description:    info.Description,
+			RequiresTarget: info.NeedsTarget,
+			TargetHint:     info.Hint,
+			ArgsHint:       info.ArgsHint,
+		}
+		if info.Name == "osint suite" {
+			cmd.ArgsOptions = []string{
 				"--category core",
-				"--category social",
 				"--category domain_dns",
 				"--category ip_infra",
 				"--category metadata",
 				"--category leaks",
 				"--category archives",
 				"--category search",
-				"--category threat",
-			},
-		},
-		{
-			Name:           "phone",
-			Description:    "Phone number parsing & dorks",
-			Script:         "phone_osint.py",
-			RequiresTarget: true,
-			TargetHint:     "+14155552671",
-			ArgsHint:       "--json",
-		},
-		{
-			Name:           "geo",
-			Description:    "Address/Coords to Map Links",
-			Script:         "geo_recon.py",
-			RequiresTarget: true,
-			TargetHint:     "San Francisco, CA",
-			ArgsHint:       "--nasa-key DEMO_KEY",
-		},
-		{
-			Name:           "conflict",
-			Description:    "Global conflict (GDELT)",
-			Script:         "conflict_view.py",
-			RequiresTarget: true,
-			TargetHint:     "Ukraine",
-			ArgsHint:       "--json",
-		},
-		{
-			Name:           "markets",
-			Description:    "Polymarket sentiment",
-			Script:         "market_sentiment.py",
-			RequiresTarget: true,
-			TargetHint:     "Election 2024",
-			ArgsHint:       "--limit 5",
-		},
-		{
-			Name:           "social",
-			Description:    "BlueSky pulse",
-			Script:         "social_pulse.py",
-			RequiresTarget: true,
-			TargetHint:     "OSINT",
-			ArgsHint:       "--limit 10",
-		},
-		{
-			Name:           "flight",
-			Description:    "OpenSky overhead flights",
-			Script:         "flight_radar.py",
-			RequiresTarget: true,
-			TargetHint:     "Kyiv",
-			ArgsHint:       "--radius 100",
-		},
-		{
-			Name:           "war",
-			Description:    "ISW Reports & Map Links",
-			Script:         "war_intel.py",
-			RequiresTarget: true,
-			TargetHint:     "Ukraine",
-			ArgsHint:       "--json",
-		},
-		{
-			Name:           "recon",
-			Description:    "crt.sh subdomain recon",
-			Script:         "recon_subdomains.py",
-			RequiresTarget: true,
-			TargetHint:     "example.com",
-			ArgsHint:       "--json",
-		},
-		{
-			Name:           "web",
-			Description:    "Basic web/SSL checks",
-			Script:         "web_check.py",
-			RequiresTarget: true,
-			TargetHint:     "example.com",
-			ArgsHint:       "--timeout 5",
-		},
-		{
-			Name:        "report",
-			Description: "Generate report",
-			Script:      "generate_report.py",
-			TargetHint:  "",
-			ArgsHint:    "--title 'My Scan' --output result.md",
-		},
-	}
-
-	// Add dynamically found plugins
-	foundPlugins, _ := plugins.ListPlugins()
-	for _, p := range foundPlugins {
-		exists := false
-		for _, c := range commands {
-			if c.Script == p {
-				exists = true
-				break
 			}
 		}
-		if !exists {
-			name := strings.TrimSuffix(p, ".py")
-			commands = append(commands, commandDef{
-				Name:           name,
-				Description:    "Dynamically loaded script",
-				Script:         p,
-				RequiresTarget: true,
-				TargetHint:     "target",
-				ArgsHint:       "--help",
-			})
-		}
+		commands = append(commands, cmd)
 	}
 
 	target := textinput.New()
@@ -819,27 +690,43 @@ func (m model) runSelected() (tea.Model, tea.Cmd) {
 	ctx, cancel := context.WithCancel(context.Background())
 	job := uiJob{ID: id, Title: jobTitle, Status: "running", Cancel: cancel}
 
-	script := pluginPath(cmdDef.Script)
-	prog := m.program // capture for goroutine closure
-
+	prog := m.program
+	cfg := m.cfg
+	commandName := cmdDef.Name
 	if err := m.queue.Submit(runner.Job{
 		ID:      id,
 		Command: cmdDef.Name,
 		Args:    argList,
 		Run: func(_ context.Context) (runner.Result, error) {
-			result, err := runner.RunPython(script, argList, runner.RunOptions{
-				Stream:  false,
-				Python:  m.cfg.Paths.Python,
-				Timeout: time.Duration(m.cfg.Timeouts.CommandSeconds) * time.Second,
-				Context: ctx,
-				APIKeys: m.cfg.APIKeys,
-				LineCallback: func(line string) {
-					if prog != nil {
-						prog.Send(streamLineMsg{id: id, line: line})
-					}
-				},
+			started := time.Now()
+			req := engine.Request{Command: commandName, Config: cfg}
+			if len(argList) > 0 && cmdDef.RequiresTarget {
+				req.Target = argList[0]
+				engine.ApplyArgs(&req, argList[1:])
+			} else {
+				engine.ApplyArgs(&req, argList)
+			}
+			out, err := engine.Execute(ctx, req, func(line string) {
+				if prog != nil {
+					prog.Send(streamLineMsg{id: id, line: line})
+				}
 			})
-			result.ID = id
+			finished := time.Now()
+			result := runner.Result{
+				ID:         id,
+				Command:    commandName,
+				Args:       argList,
+				StartedAt:  started,
+				FinishedAt: finished,
+				DurationMs: finished.Sub(started).Milliseconds(),
+				Stdout:     out.Text,
+				Status:     runner.StatusSuccess,
+			}
+			if err != nil {
+				result.Status = runner.StatusFailed
+				result.ExitCode = 1
+				result.Error = err.Error()
+			}
 			return result, err
 		},
 	}); err != nil {
@@ -894,16 +781,6 @@ func waitForResult(ch <-chan runner.Result) tea.Cmd {
 		}
 		return resultMsg{Result: res}
 	}
-}
-
-func pluginPath(name string) string {
-	if name == "" {
-		return ""
-	}
-	if path, err := plugins.GetPluginPath(name); err == nil {
-		return path
-	}
-	return filepath.Join("plugins", "python", name)
 }
 
 func clamp(val int, min int, max int) int {

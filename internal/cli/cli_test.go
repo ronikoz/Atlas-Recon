@@ -467,6 +467,39 @@ func assertStoredPayload(t *testing.T, record storedRecord, command string, kind
 	}
 }
 
+func TestVersionPrintsBuildLine(t *testing.T) {
+	code, stdout, stderr := captureOutput(func() int {
+		return Execute([]string{"ct", "version"})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d stderr %s", code, stderr)
+	}
+	if !strings.Contains(stdout, "Atlas-Recon 0.8.0") {
+		t.Fatal(stdout)
+	}
+}
+
+func TestPhoneTargetsFileJSONIsOneArray(t *testing.T) {
+	tempConfig(t, false, "")
+	path := filepath.Join(t.TempDir(), "numbers.txt")
+	if err := os.WriteFile(path, []byte("+14155552671\n+972501234567\n"), 0644); err != nil {
+		t.Fatal(err)
+	}
+	code, stdout, stderr := captureOutput(func() int {
+		return Execute([]string{"ct", "--json", "phone", "--targets-file", path})
+	})
+	if code != 0 {
+		t.Fatalf("exit %d stderr %s stdout %s", code, stderr, stdout)
+	}
+	var rows []map[string]any
+	if err := json.Unmarshal([]byte(stdout), &rows); err != nil {
+		t.Fatalf("%v stdout %s", err, stdout)
+	}
+	if len(rows) != 2 {
+		t.Fatalf("got %d rows: %s", len(rows), stdout)
+	}
+}
+
 func mapKeys(m map[string]interface{}) []string {
 	var keys []string
 	for k := range m {

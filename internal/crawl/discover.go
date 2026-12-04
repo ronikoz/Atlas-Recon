@@ -20,10 +20,10 @@ type DiscoveryResult struct {
 
 // HostResult holds discovery data for a single host.
 type HostResult struct {
-	IP           string              `json:"ip"`
-	OpenPorts    []scanner.PortResult `json:"open_ports"`
-	ClosedCount  int                 `json:"closed_count"`
-	FilteredCount int                `json:"filtered_count"`
+	IP            string               `json:"ip"`
+	OpenPorts     []scanner.PortResult `json:"open_ports"`
+	ClosedCount   int                  `json:"closed_count"`
+	FilteredCount int                  `json:"filtered_count"`
 }
 
 // RunDiscovery scans all hosts in a CIDR range on the specified ports.

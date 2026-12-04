@@ -9,6 +9,9 @@ import (
 	"regexp"
 	"strings"
 	"time"
+
+	"github.com/ronikoz/atlas-recon/internal/htmlutil"
+	"github.com/ronikoz/atlas-recon/internal/version"
 )
 
 type CrawlOptions struct {
@@ -108,7 +111,7 @@ func CrawlPage(ctx context.Context, client *http.Client, pageURL string, depth i
 		page.Error = err.Error()
 		return page
 	}
-	req.Header.Set("User-Agent", "Atlas-Recon/dev")
+	req.Header.Set("User-Agent", version.UserAgent())
 	resp, err := client.Do(req)
 	if err != nil {
 		page.Error = err.Error()
@@ -124,19 +127,27 @@ func CrawlPage(ctx context.Context, client *http.Client, pageURL string, depth i
 	}
 	text := string(body)
 	page.Title = extractHTMLTitle(text)
+	if title := htmlutil.Title(text); title != "" {
+		page.Title = title
+	}
 	page.LinksFound = ExtractLinks(pageURL, text)
 	return page
 }
 
 func ExtractLinks(baseURL string, html string) []string {
-	matches := linkPattern.FindAllStringSubmatch(html, -1)
+	refs := htmlutil.Refs(html)
+	if len(refs) == 0 {
+		matches := linkPattern.FindAllStringSubmatch(html, -1)
+		for _, match := range matches {
+			if len(match) >= 2 {
+				refs = append(refs, match[1])
+			}
+		}
+	}
 	seen := make(map[string]bool)
 	var links []string
-	for _, match := range matches {
-		if len(match) < 2 {
-			continue
-		}
-		href := strings.TrimSpace(match[1])
+	for _, href := range refs {
+		href = strings.TrimSpace(href)
 		if href == "" || strings.HasPrefix(strings.ToLower(href), "javascript:") || strings.HasPrefix(strings.ToLower(href), "mailto:") {
 			continue
 		}

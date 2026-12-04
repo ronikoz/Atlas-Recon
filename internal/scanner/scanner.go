@@ -15,6 +15,7 @@ type PortResult struct {
 	Port    int    `json:"port"`
 	State   string `json:"state"` // "open", "closed", "filtered"
 	Service string `json:"service"`
+	Banner  string `json:"banner,omitempty"`
 	Error   string `json:"error,omitempty"`
 }
 
@@ -154,7 +155,23 @@ func (s *Scanner) scanPort(host string, port int) PortResult {
 	defer conn.Close()
 
 	result.State = "open"
+	_ = conn.SetReadDeadline(time.Now().Add(200 * time.Millisecond))
+	buf := make([]byte, 64)
+	n, _ := conn.Read(buf)
+	if n > 0 {
+		result.Banner = sanitizeBanner(buf[:n])
+	}
 	return result
+}
+
+func sanitizeBanner(raw []byte) string {
+	var b strings.Builder
+	for _, r := range string(raw) {
+		if r == '\n' || r == '\r' || r == '\t' || (r >= 32 && r < 127) {
+			b.WriteRune(r)
+		}
+	}
+	return strings.TrimSpace(b.String())
 }
 
 // ParsePorts parses port specification into a list of ports

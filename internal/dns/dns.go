@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"strings"
+	"time"
 )
 
 var (
@@ -14,6 +15,7 @@ var (
 	lookupNSNet    = net.LookupNS
 	lookupTXTNet   = net.LookupTXT
 	lookupCNAMENet = net.LookupCNAME
+	lookupAddr     = net.LookupAddr
 )
 
 // Record represents a single DNS resource record.
@@ -24,8 +26,29 @@ type Record struct {
 	TTL   uint32 `json:"ttl"`
 }
 
+// LookupWithRetry calls Lookup up to attempts times. A successful call returns immediately.
+func LookupWithRetry(domain string, types []string, attempts int) ([]Record, error) {
+	if attempts < 1 {
+		attempts = 1
+	}
+	var last error
+	var recs []Record
+	for i := 0; i < attempts; i++ {
+		var err error
+		recs, err = Lookup(domain, types)
+		if err == nil {
+			return recs, nil
+		}
+		last = err
+		if i+1 < attempts {
+			time.Sleep(time.Duration(i+1) * 100 * time.Millisecond)
+		}
+	}
+	return recs, last
+}
+
 // Lookup resolves a domain for the requested record types.
-// Supported types: A, AAAA, MX, NS, TXT, CNAME.
+// Supported types: A, AAAA, MX, NS, TXT, CNAME, PTR.
 func Lookup(domain string, types []string) ([]Record, error) {
 	var all []Record
 	var errs []string
@@ -46,6 +69,7 @@ func Lookup(domain string, types []string) ([]Record, error) {
 }
 
 func lookupType(domain, t string) ([]Record, error) {
+	t = strings.ToUpper(strings.TrimSpace(t))
 	switch t {
 	case "A":
 		return lookupA(domain)
@@ -59,6 +83,8 @@ func lookupType(domain, t string) ([]Record, error) {
 		return lookupTXT(domain)
 	case "CNAME":
 		return lookupCNAME(domain)
+	case "PTR":
+		return lookupPTR(domain)
 	default:
 		return nil, fmt.Errorf("unsupported record type: %s", t)
 	}
@@ -128,6 +154,21 @@ func lookupTXT(domain string) ([]Record, error) {
 	var recs []Record
 	for _, txt := range txts {
 		recs = append(recs, Record{Name: domain, Type: "TXT", Value: txt})
+	}
+	return recs, nil
+}
+
+func lookupPTR(host string) ([]Record, error) {
+	if net.ParseIP(host) == nil {
+		return nil, fmt.Errorf("PTR requires an IP address")
+	}
+	names, err := lookupAddr(host)
+	if err != nil {
+		return nil, err
+	}
+	var recs []Record
+	for _, name := range names {
+		recs = append(recs, Record{Name: host, Type: "PTR", Value: name})
 	}
 	return recs, nil
 }
