@@ -59,7 +59,7 @@ func Lookup(domain string, types []string) ([]Record, error) {
 			errs = append(errs, fmt.Sprintf("%s: %v", t, err))
 			continue
 		}
-		all = append(all, recs...)
+		all = append(all, withTTL(domain, t, recs)...)
 	}
 
 	if len(all) == 0 && len(errs) > 0 {

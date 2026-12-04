@@ -54,7 +54,7 @@ func TestCommandsAndPhoneRun(t *testing.T) {
 	if err := json.Unmarshal(raw, &info); err != nil {
 		t.Fatal(err)
 	}
-	if info.Version != "0.8.0" || !strings.Contains(info.Line, "Atlas-Recon 0.8.0") {
+	if info.Version != "0.9.0" || !strings.Contains(info.Line, "Atlas-Recon 0.9.0") {
 		t.Fatalf("%s", raw)
 	}
 
@@ -179,6 +179,24 @@ func TestResultsFilter(t *testing.T) {
 	other.Body.Close()
 	if strings.TrimSpace(string(filtered)) != "[]" {
 		t.Fatal(string(filtered))
+	}
+}
+
+func TestRunStreamEmitsProgress(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Enabled = false
+	srv := httptest.NewServer(Handler(cfg))
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+"/api/run?stream=1", "application/json", strings.NewReader(`{"command":"phone","target":"+14155552671"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	text := string(raw)
+	if !strings.Contains(text, "event: progress") || !strings.Contains(text, "event: result") || !strings.Contains(text, "+14155552671") {
+		t.Fatal(text)
 	}
 }
 

@@ -4,9 +4,17 @@ import (
 	"encoding/json"
 	"fmt"
 	"net"
+	"os"
 	"strings"
 	"testing"
+
+	mdns "github.com/miekg/dns"
 )
+
+func TestMain(m *testing.M) {
+	fetchTTL = func(string, string) (map[string]uint32, error) { return nil, nil }
+	os.Exit(m.Run())
+}
 
 func TestLookupA(t *testing.T) {
 	stubLookupIP(t, []net.IP{net.ParseIP("192.0.2.10"), net.ParseIP("2001:db8::10")}, nil)
@@ -150,6 +158,34 @@ func TestLookupUnsupportedType(t *testing.T) {
 	}
 	if !strings.Contains(err.Error(), "unsupported record type") {
 		t.Errorf("expected 'unsupported record type', got: %v", err)
+	}
+}
+
+func TestTTLAppliedFromAnswer(t *testing.T) {
+	msg := new(mdns.Msg)
+	msg.Answer = []mdns.RR{
+		&mdns.A{Hdr: mdns.RR_Header{Name: "example.com.", Rrtype: mdns.TypeA, Class: mdns.ClassINET, Ttl: 300}, A: net.ParseIP("192.0.2.10")},
+	}
+	got := ttlsFromMessage(msg)
+	if got["192.0.2.10"] != 300 {
+		t.Fatal(got)
+	}
+	fetchTTL = func(name, qtype string) (map[string]uint32, error) {
+		if name != "example.com" || qtype != "A" {
+			t.Fatalf("lookup %s %s", name, qtype)
+		}
+		return map[string]uint32{"192.0.2.10": 300}, nil
+	}
+	t.Cleanup(func() {
+		fetchTTL = func(string, string) (map[string]uint32, error) { return nil, nil }
+	})
+	stubLookupIP(t, []net.IP{net.ParseIP("192.0.2.10")}, nil)
+	recs, err := Lookup("example.com", []string{"A"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].TTL != 300 {
+		t.Fatalf("%+v", recs)
 	}
 }
 

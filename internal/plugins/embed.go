@@ -8,8 +8,8 @@ import (
 	"sync"
 )
 
-// Python plugins are no longer embedded. Lookups still find scripts on disk
-// for anyone invoking the compatibility runner directly.
+// Plugin scripts are no longer shipped. Lookups only succeed when a file
+// is placed on disk beside the executable or in the old source path.
 
 var (
 	cacheDir string
@@ -55,7 +55,7 @@ func GetPluginPath(name string) (string, error) {
 	return "", fmt.Errorf("plugin not found: %s", name)
 }
 
-// ListPlugins returns Python scripts in plugins/python when that directory exists.
+// ListPlugins returns script files in plugins/python when that directory exists.
 func ListPlugins() ([]string, error) {
 	entries, err := os.ReadDir(filepath.Join("plugins", "python"))
 	if err != nil {

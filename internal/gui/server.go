@@ -11,7 +11,6 @@ import (
 	"net"
 	"net/http"
 	"net/url"
-	"runtime"
 	"strings"
 	"time"
 
@@ -75,13 +74,64 @@ func Handler(cfg config.Config) http.Handler {
 		defer store.Close()
 		scan, err := store.LoadScan("")
 		if err != nil {
-			writeJSON(w, map[string]string{"markdown": "No LAN map stored yet.\n"})
+			writeJSON(w, map[string]string{"markdown": "No LAN map stored yet.\n", "text": "No LAN map stored yet.\n"})
 			return
+		}
+		text := graph.ExportMarkdown(scan)
+		switch strings.ToLower(r.URL.Query().Get("format")) {
+		case "json":
+			if data, err := graph.ExportJSON(scan); err == nil {
+				text = string(data)
+			}
+		case "dot":
+			text = graph.ExportDOT(scan)
 		}
 		writeJSON(w, map[string]any{
 			"markdown": graph.ExportMarkdown(scan),
+			"text":     text,
+			"format":   r.URL.Query().Get("format"),
 			"scan":     scan,
 		})
+	}))
+	mux.HandleFunc("/api/results/clear", protect(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		n, err := mutateResults(cfg, func(store *storage.Store) (int, error) {
+			return store.DeleteAllRecords()
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"deleted": n})
+	}))
+	mux.HandleFunc("/api/results/prune", protect(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodPost {
+			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+			return
+		}
+		var body struct {
+			OlderThan string `json:"older_than"`
+		}
+		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		window, err := parseWindow(body.OlderThan)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+		n, err := mutateResults(cfg, func(store *storage.Store) (int, error) {
+			return store.PruneOldRecords(window)
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"deleted": n})
 	}))
 	mux.HandleFunc("/api/run", protect(func(w http.ResponseWriter, r *http.Request) {
 		if r.Method != http.MethodPost {
@@ -106,17 +156,27 @@ func Handler(cfg config.Config) http.Handler {
 		req.Config = cfg
 		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
 		defer cancel()
-		out, err := engine.Execute(ctx, req, nil)
-		status := "success"
-		errText := ""
-		if err != nil {
-			status = "failed"
-			errText = err.Error()
-			if out.Text == "" {
-				out.Text = err.Error()
+		if r.URL.Query().Get("stream") == "1" {
+			flusher, ok := w.(http.Flusher)
+			if !ok {
+				http.Error(w, "streaming is not available", http.StatusInternalServerError)
+				return
 			}
+			w.Header().Set("Content-Type", "text/event-stream")
+			w.Header().Set("Cache-Control", "no-cache")
+			send := func(event string, value any) {
+				raw, _ := json.Marshal(value)
+				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+				flusher.Flush()
+			}
+			out, err := engine.Execute(ctx, req, func(line string) {
+				send("progress", map[string]string{"line": line})
+			})
+			send("result", runPayload(out, err))
+			return
 		}
-		writeJSON(w, map[string]any{"status": status, "text": out.Text, "data": out.Data, "error": errText})
+		out, err := engine.Execute(ctx, req, nil)
+		writeJSON(w, runPayload(out, err))
 	}))
 	return mux
 }
@@ -190,23 +250,50 @@ func isLoopback(host string) bool {
 	return ip != nil && ip.IsLoopback()
 }
 
+func runPayload(out engine.Result, err error) map[string]any {
+	status := "success"
+	errText := ""
+	if err != nil {
+		status = "failed"
+		errText = err.Error()
+		if out.Text == "" {
+			out.Text = err.Error()
+		}
+	}
+	return map[string]any{"status": status, "text": out.Text, "data": out.Data, "error": errText}
+}
+
+func mutateResults(cfg config.Config, fn func(*storage.Store) (int, error)) (int, error) {
+	if !cfg.Storage.Enabled || cfg.Storage.ResultsDB == "" {
+		return 0, fmt.Errorf("result storage is disabled")
+	}
+	store, err := storage.Open(cfg.Storage.ResultsDB, cfg.Storage.MaxRecords)
+	if err != nil {
+		return 0, err
+	}
+	defer store.Close()
+	return fn(store)
+}
+
+func parseWindow(raw string) (time.Duration, error) {
+	raw = strings.TrimSpace(raw)
+	if strings.HasSuffix(raw, "d") {
+		n := 0
+		if _, err := fmt.Sscanf(strings.TrimSuffix(raw, "d"), "%d", &n); err != nil || n <= 0 {
+			return 0, fmt.Errorf("invalid duration %q", raw)
+		}
+		return time.Duration(n) * 24 * time.Hour, nil
+	}
+	window, err := time.ParseDuration(raw)
+	if err != nil || window <= 0 {
+		return 0, fmt.Errorf("invalid duration %q", raw)
+	}
+	return window, nil
+}
+
 func writeJSON(w http.ResponseWriter, value any) {
 	w.Header().Set("Content-Type", "application/json")
 	enc := json.NewEncoder(w)
 	enc.SetIndent("", "  ")
 	_ = enc.Encode(value)
-}
-
-func open(url string) {
-	var cmd string
-	var args []string
-	switch runtime.GOOS {
-	case "darwin":
-		cmd, args = "open", []string{url}
-	case "windows":
-		cmd, args = "rundll32", []string{"url.dll,FileProtocolHandler", url}
-	default:
-		cmd, args = "xdg-open", []string{url}
-	}
-	_ = execCommand(cmd, args...)
 }

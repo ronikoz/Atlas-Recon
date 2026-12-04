@@ -26,10 +26,24 @@ type HostResult struct {
 	FilteredCount int                  `json:"filtered_count"`
 }
 
+// HostProgress is one host finished inside a discovery run.
+type HostProgress struct {
+	CIDR      string
+	Host      string
+	Done      int
+	Total     int
+	OpenPorts int
+}
+
 // RunDiscovery scans all hosts in a CIDR range on the specified ports.
 // Uses the project's scanner.Scanner for port probing.
 // maxHosts caps enumeration (0 = let EnumerateHosts use its internal estimate).
 func RunDiscovery(cidr *net.IPNet, ports []int, maxHosts int, concurrency int, timeout time.Duration) (*DiscoveryResult, error) {
+	return RunDiscoveryProgress(cidr, ports, maxHosts, concurrency, timeout, nil)
+}
+
+// RunDiscoveryProgress is RunDiscovery with a callback after each host.
+func RunDiscoveryProgress(cidr *net.IPNet, ports []int, maxHosts int, concurrency int, timeout time.Duration, progress func(HostProgress)) (*DiscoveryResult, error) {
 	if cidr == nil {
 		return nil, fmt.Errorf("cidr is nil")
 	}
@@ -55,7 +69,8 @@ func RunDiscovery(cidr *net.IPNet, ports []int, maxHosts int, concurrency int, t
 	}
 
 	s := scanner.NewScanner(timeout, concurrency)
-	for _, ip := range hostIPs {
+	openPorts := 0
+	for i, ip := range hostIPs {
 		scanResult := s.ScanHost(ip, ports)
 		hr := HostResult{IP: ip}
 
@@ -77,6 +92,16 @@ func RunDiscovery(cidr *net.IPNet, ports []int, maxHosts int, concurrency int, t
 			}
 		}
 		result.Hosts = append(result.Hosts, hr)
+		openPorts += len(hr.OpenPorts)
+		if progress != nil {
+			progress(HostProgress{
+				CIDR:      cidr.String(),
+				Host:      ip,
+				Done:      i + 1,
+				Total:     len(hostIPs),
+				OpenPorts: openPorts,
+			})
+		}
 	}
 
 	result.EndTime = time.Now()

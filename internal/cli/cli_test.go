@@ -474,7 +474,7 @@ func TestVersionPrintsBuildLine(t *testing.T) {
 	if code != 0 {
 		t.Fatalf("exit %d stderr %s", code, stderr)
 	}
-	if !strings.Contains(stdout, "Atlas-Recon 0.8.0") {
+	if !strings.Contains(stdout, "Atlas-Recon 0.9.0") {
 		t.Fatal(stdout)
 	}
 }
