@@ -299,7 +299,7 @@
         const key = input.dataset.field;
         if (key === "target") body.target = target;
         else if (input.type === "checkbox") body[key] = input.checked;
-        else if (input.inputMode === "numeric") body[key] = Number(input.value || 0);
+        else if (input.inputMode === "numeric") body[key] = Math.trunc(Number(input.value || 0)) || 0;
         else body[key] = input.value.trim();
       }
       return body;
@@ -335,15 +335,20 @@
       }
     }
 
-    async function runOne(target) {
+    async function runOne(body) {
       const response = await fetch("/api/run?stream=1", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(bodyFromForm(target))
+        body: JSON.stringify(body)
       });
+      if (!response.ok) {
+        const text = (await response.text()).trim();
+        throw new Error(text || response.statusText);
+      }
       const reader = response.body.getReader();
       const decoder = new TextDecoder();
       let buf = "";
+      let sawResult = false;
       while (true) {
         const chunk = await reader.read();
         if (chunk.done) break;
@@ -358,8 +363,19 @@
             if (line.startsWith("event:")) event = line.slice(6).trim();
             if (line.startsWith("data:")) data += line.slice(5).trim();
           }
-          if (data) handleEvent(event, JSON.parse(data));
+          if (!data) continue;
+          const payload = JSON.parse(data);
+          handleEvent(event, payload);
+          if (event === "result") sawResult = true;
         }
+      }
+      if (!sawResult) throw new Error("The run ended without a result.");
+    }
+
+    function setBusy(busy) {
+      form.querySelector("button.run").disabled = busy;
+      for (const control of document.querySelectorAll("#fields input, #fields select, #fields textarea, #menu button, #command-search")) {
+        control.disabled = busy;
       }
     }
 
@@ -367,7 +383,7 @@
       event.preventDefault();
       if (running || !current) return;
       running = true;
-      form.querySelector("button.run").disabled = true;
+      setBusy(true);
       runState.textContent = "Running";
       runState.className = "warn";
       status.textContent = "Running " + current.name + "…";
@@ -376,12 +392,13 @@
       dataView.classList.add("hidden");
       progressView.textContent = "";
       progressView.classList.remove("hidden");
+      const jobs = targetsFromForm().map((target) => bodyFromForm(target));
       const started = performance.now();
       let failed = false;
       try {
-        for (const target of targetsFromForm()) {
-          if (target) output.textContent += (output.textContent ? "\n" : "") + "--- " + target + " ---\n";
-          await runOne(target);
+        for (const body of jobs) {
+          if (body.target) output.textContent += (output.textContent ? "\n" : "") + "--- " + body.target + " ---\n";
+          await runOne(body);
           if (runState.className === "bad") failed = true;
         }
         const seconds = ((performance.now() - started) / 1000).toFixed(1);
@@ -397,7 +414,7 @@
         status.textContent = String(err);
       } finally {
         running = false;
-        form.querySelector("button.run").disabled = false;
+        setBusy(false);
       }
     };
 

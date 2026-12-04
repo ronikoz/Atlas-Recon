@@ -182,6 +182,26 @@ func TestResultsFilter(t *testing.T) {
 	}
 }
 
+func TestStreamRejectsBadJSONBeforeEvents(t *testing.T) {
+	cfg := config.Default()
+	cfg.Storage.Enabled = false
+	srv := httptest.NewServer(Handler(cfg))
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+"/api/run?stream=1", "application/json", strings.NewReader(`{"command":"phone","target":"+14155552671","timeout_sec":1.5}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status %d %s", resp.StatusCode, raw)
+	}
+	if strings.Contains(string(raw), "event:") {
+		t.Fatalf("error body looked like a stream: %s", raw)
+	}
+}
+
 func TestRunStreamEmitsProgress(t *testing.T) {
 	cfg := config.Default()
 	cfg.Storage.Enabled = false

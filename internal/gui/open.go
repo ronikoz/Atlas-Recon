@@ -5,8 +5,17 @@ import (
 	"runtime"
 )
 
+var (
+	startCommand = func(name string, args ...string) error {
+		return exec.Command(name, args...).Start()
+	}
+	runCommand = func(name string, args ...string) error {
+		return exec.Command(name, args...).Run()
+	}
+)
+
 func execCommand(name string, args ...string) error {
-	return exec.Command(name, args...).Start()
+	return startCommand(name, args...)
 }
 
 // open prefers a borderless application window and falls back to the system browser.
@@ -28,23 +37,29 @@ func open(rawURL string) {
 }
 
 func openAppWindow(rawURL string) bool {
+	return openAppWindowWith(rawURL, runtime.GOOS, startCommand, runCommand)
+}
+
+func openAppWindowWith(rawURL, goos string, start, run func(string, ...string) error) bool {
 	appArg := "--app=" + rawURL
-	switch runtime.GOOS {
+	switch goos {
 	case "darwin":
+		// open exits immediately. Wait for that exit so a missing app does not
+		// look like a successful launch.
 		for _, app := range []string{"Google Chrome", "Microsoft Edge", "Chromium", "Brave Browser"} {
-			if err := execCommand("open", "-na", app, "--args", appArg, "--new-window"); err == nil {
+			if err := run("open", "-na", app, "--args", appArg, "--new-window"); err == nil {
 				return true
 			}
 		}
 	case "windows":
 		for _, bin := range []string{"chrome", "msedge", "brave"} {
-			if _, err := exec.LookPath(bin); err == nil && execCommand(bin, appArg, "--new-window") == nil {
+			if _, err := exec.LookPath(bin); err == nil && start(bin, appArg, "--new-window") == nil {
 				return true
 			}
 		}
 	default:
 		for _, bin := range []string{"google-chrome", "google-chrome-stable", "chromium", "chromium-browser", "microsoft-edge", "brave-browser"} {
-			if _, err := exec.LookPath(bin); err == nil && execCommand(bin, appArg, "--new-window") == nil {
+			if _, err := exec.LookPath(bin); err == nil && start(bin, appArg, "--new-window") == nil {
 				return true
 			}
 		}
