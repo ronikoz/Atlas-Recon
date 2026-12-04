@@ -8,7 +8,6 @@ Thanks for taking the time to contribute.
 - Improve documentation and examples.
 
 ## Development setup
-- Go 1.24+ recommended.
 - Go 1.24+. Python is not required.
 
 ## Pull request guidelines

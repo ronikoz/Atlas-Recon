@@ -34,7 +34,10 @@ func runDiscover(req Request, progress func(string)) (Result, error) {
 	scan := &graph.ScanNode{ID: "lan-" + uuid.NewString(), StartedAt: time.Now()}
 	for _, cidr := range cidrs {
 		progress("discovering " + cidr.String())
-		found, err := crawl.RunDiscovery(cidr, ports, maxHosts, req.Concurrency, timeout)
+		services := 0
+		found, err := crawl.RunDiscoveryProgress(cidr, ports, maxHosts, req.Concurrency, timeout, func(p crawl.HostProgress) {
+			progress(fmt.Sprintf("Scanning %s... %d/%d hosts, %d open ports", p.CIDR, p.Done, p.Total, p.OpenPorts))
+		})
 		if err != nil {
 			lines = append(lines, fmt.Sprintf("%s: %v", cidr, err))
 			continue
@@ -43,13 +46,15 @@ func runDiscover(req Request, progress func(string)) (Result, error) {
 		open := 0
 		for _, host := range found.Hosts {
 			open += len(host.OpenPorts)
-			var services []crawl.ServiceInfo
+			var hostServices []crawl.ServiceInfo
 			if req.Inspect {
-				services = crawl.InspectHostServices(host, crawl.InspectOptions{Timeout: timeout, Insecure: req.Insecure})
+				hostServices = crawl.InspectHostServices(host, crawl.InspectOptions{Timeout: timeout, Insecure: req.Insecure})
+				services += len(hostServices)
+				progress(fmt.Sprintf("Scanning %s... %d/%d hosts, %d open ports, %d services", found.CIDR, len(found.Hosts), len(found.Hosts), open, services))
 			}
 			lines = append(lines, fmt.Sprintf("%s open %v", host.IP, portNumbers(host.OpenPorts)))
-			outputs = append(outputs, map[string]any{"ip": host.IP, "ports": host.OpenPorts, "services": services})
-			scan.Hosts = append(scan.Hosts, hostNode(found.CIDR, host.IP, host.OpenPorts, services))
+			outputs = append(outputs, map[string]any{"ip": host.IP, "ports": host.OpenPorts, "services": hostServices})
+			scan.Hosts = append(scan.Hosts, hostNode(found.CIDR, host.IP, host.OpenPorts, hostServices))
 		}
 		lines = append(lines, fmt.Sprintf("%s: %d hosts, %d open ports", found.CIDR, len(found.Hosts), open))
 	}
@@ -94,7 +99,9 @@ func runCrawl(req Request, progress func(string)) (Result, error) {
 	}
 	var seeds []string
 	for _, cidr := range cidrs {
-		found, err := crawl.RunDiscovery(cidr, ports, maxHosts, req.Concurrency, timeout)
+		found, err := crawl.RunDiscoveryProgress(cidr, ports, maxHosts, req.Concurrency, timeout, func(p crawl.HostProgress) {
+			progress(fmt.Sprintf("Scanning %s... %d/%d hosts, %d open ports", p.CIDR, p.Done, p.Total, p.OpenPorts))
+		})
 		if err != nil {
 			continue
 		}
@@ -111,10 +118,10 @@ func runCrawl(req Request, progress func(string)) (Result, error) {
 		MaxDepth:      depth,
 		MaxPages:      maxPages,
 		Timeout:       timeout,
-		AllowExternal: false,
+		AllowExternal: req.AllowExternal,
 		AllowedCIDRs:  cidrs,
 		Progress: func(ev crawl.ProgressEvent) {
-			progress(fmt.Sprintf("crawling %s depth %d (%d visited)", ev.URL, ev.Depth, ev.Visited))
+			progress(fmt.Sprintf("Crawling... page %d/%d, depth %d/%d", ev.Visited, maxPages, ev.Depth, depth))
 		},
 	})
 	text := fmt.Sprintf("Crawled %d pages from %d seeds.\n", len(crawled.Pages), len(seeds))

@@ -5,39 +5,64 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Atlas-Recon</title>
   <style>
-    :root { color-scheme: dark; --bg:#101317; --panel:#1a1f27; --panel-2:#222833; --line:#313844; --text:#e8eef5; --muted:#9aa6b4; --accent:#8eb6ff; --ok:#8dcea0; --bad:#f0a0a0; }
+    :root {
+      color-scheme: dark;
+      --bg: #0d1117;
+      --rail: #121820;
+      --card: #18202b;
+      --card-2: #202a38;
+      --line: #2c3848;
+      --text: #e8eef6;
+      --muted: #93a0b2;
+      --accent: #79d6c4;
+      --accent-ink: #06241e;
+      --ok: #8ed0a8;
+      --bad: #f0a3a3;
+      --warn: #e7c27a;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font: 15px/1.45 "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-    header { padding: 14px 20px; border-bottom: 1px solid var(--line); display: flex; justify-content: space-between; gap: 16px; align-items: baseline; }
-    header p, .muted { margin: 0; color: var(--muted); }
-    #version { margin-left: 10px; color: var(--muted); font-weight: 500; }
-    .shell { display: grid; grid-template-columns: 250px 1fr; min-height: calc(100vh - 53px); }
-    nav { border-right: 1px solid var(--line); padding: 10px; overflow: auto; }
-    nav h2 { margin: 14px 8px 4px; font-size: 12px; letter-spacing: .04em; text-transform: uppercase; color: var(--muted); font-weight: 650; }
-    nav button { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border: 0; padding: 8px 10px; border-radius: 6px; cursor: pointer; }
-    nav button.active, nav button:hover { background: var(--panel); }
-    section { padding: 18px 20px 28px; }
+    body { margin: 0; font: 14.5px/1.45 ui-sans-serif, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
+    header { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); background: #10161e; }
+    .brand { display: flex; align-items: baseline; gap: 10px; }
+    .brand strong { font-size: 16px; letter-spacing: .01em; }
+    #version { color: var(--muted); }
+    .pill { border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; color: var(--muted); font-size: 12px; }
+    .shell { display: grid; grid-template-columns: 272px 1fr; min-height: calc(100vh - 53px); }
+    nav { background: var(--rail); border-right: 1px solid var(--line); padding: 12px; overflow: auto; }
+    #command-search { width: 100%; margin-bottom: 8px; }
+    nav h2 { margin: 14px 8px 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
+    nav button.cmd { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border: 0; border-left: 2px solid transparent; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+    nav button.cmd.active { background: var(--card); border-left-color: var(--accent); }
+    nav button.cmd:hover { background: var(--card); }
+    section { padding: 16px 18px 28px; }
     .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
-    .tabs button, button.ghost { background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 6px 10px; cursor: pointer; }
-    .tabs button.active { border-color: var(--accent); }
-    .work { display: grid; grid-template-columns: minmax(280px, 420px) 1fr; gap: 16px; align-items: start; }
-    label { display: block; margin: 10px 0 4px; color: var(--muted); }
-    input, select { width: 100%; background: var(--panel); color: var(--text); border: 1px solid var(--line); border-radius: 6px; padding: 8px; }
+    .tabs button, button.ghost { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
+    .tabs button.active { border-color: var(--accent); color: var(--accent); }
+    .work, .results { display: grid; grid-template-columns: minmax(280px, 420px) minmax(0, 1fr); gap: 14px; align-items: start; }
+    .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
+    h1 { margin: 0 0 4px; font-size: 22px; }
+    .muted, header p { margin: 0; color: var(--muted); }
+    label { display: block; margin: 11px 0 4px; color: var(--muted); font-size: 12px; }
+    input, select, textarea { width: 100%; background: var(--card-2); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 8px 10px; font: inherit; }
+    textarea { min-height: 72px; resize: vertical; }
     .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--text); }
     .check input { width: auto; }
-    button.run { background: var(--accent); color: #102033; border: 0; border-radius: 6px; padding: 9px 14px; font-weight: 650; cursor: pointer; margin-top: 14px; }
-    button.run:disabled { opacity: .6; cursor: progress; }
-    .outbar { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; gap: 8px; }
-    pre { white-space: pre-wrap; background: var(--panel); border: 1px solid var(--line); border-radius: 8px; padding: 12px; min-height: 180px; margin: 0; }
-    #data { margin-top: 10px; min-height: 0; }
+    button.run { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 700; cursor: pointer; margin-top: 14px; }
+    button.run:disabled { opacity: .55; cursor: progress; }
+    .outbar, .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
+    .toolbar > * { flex: 0 0 auto; }
+    .toolbar input, .toolbar select { width: auto; min-width: 140px; }
+    pre { white-space: pre-wrap; background: #10161e; border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; margin: 0; font: 12.5px/1.45 ui-monospace, "Cascadia Mono", monospace; }
+    #progress { min-height: 0; max-height: 140px; overflow: auto; margin-bottom: 8px; }
+    #data { margin-top: 8px; }
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
     tr.pick { cursor: pointer; }
-    tr.pick:hover, tr.selected { background: var(--panel); }
-    .results { display: grid; grid-template-columns: 1.1fr .9fr; gap: 16px; }
+    tr.pick:hover, tr.selected { background: var(--card-2); }
     .hidden { display: none; }
-    .bad { color: var(--bad); }
     .ok { color: var(--ok); }
+    .bad { color: var(--bad); }
+    .warn { color: var(--warn); }
     @media (max-width: 900px) {
       .shell, .work, .results { grid-template-columns: 1fr; }
       nav { border-right: 0; border-bottom: 1px solid var(--line); }
@@ -46,11 +71,14 @@
 </head>
 <body>
   <header>
-    <div><strong>Atlas-Recon</strong><span id="version"></span></div>
-    <p>Local interface. Commands run on this machine.</p>
+    <div class="brand"><strong>Atlas-Recon</strong><span id="version"></span></div>
+    <p class="pill">Loopback only · commands run on this machine</p>
   </header>
   <div class="shell">
-    <nav id="menu"></nav>
+    <nav>
+      <input id="command-search" placeholder="Find a command" autocomplete="off">
+      <div id="menu"></div>
+    </nav>
     <section>
       <div class="tabs">
         <button id="tab-run" type="button" class="active">Run</button>
@@ -59,32 +87,47 @@
       </div>
       <div id="view-run">
         <div class="work">
-          <form id="form">
+          <form id="form" class="card">
             <h1 id="title">Scan</h1>
             <p id="desc" class="muted"></p>
             <div id="fields"></div>
             <p><button class="run" type="submit">Run</button></p>
             <p id="status" class="muted"></p>
           </form>
-          <div>
+          <div class="card">
             <div class="outbar">
               <strong id="run-state">Ready</strong>
               <button id="copy" class="ghost" type="button">Copy</button>
             </div>
-            <pre id="output">Choose a command. Only the inputs for that command are shown.</pre>
+            <pre id="progress" class="hidden"></pre>
+            <pre id="output">Choose a command. The form shows only that command’s inputs. Put one target per line to run several.</pre>
             <pre id="data" class="hidden"></pre>
           </div>
         </div>
       </div>
       <div id="view-results" class="hidden">
-        <label for="result-filter">Command</label>
-        <select id="result-filter"><option value="">All stored results</option></select>
+        <div class="toolbar">
+          <select id="result-filter"><option value="">All stored results</option></select>
+          <input id="older-than" placeholder="Prune older than 30d">
+          <button id="prune" class="ghost" type="button">Prune</button>
+          <button id="clear-results" class="ghost" type="button">Clear all</button>
+        </div>
         <div class="results">
-          <div id="result-table"></div>
+          <div id="result-table" class="card"></div>
           <pre id="result-detail">Select a stored result.</pre>
         </div>
       </div>
-      <div id="view-map" class="hidden"><pre id="map">Loading map…</pre></div>
+      <div id="view-map" class="hidden">
+        <div class="toolbar">
+          <label for="map-format">Format</label>
+          <select id="map-format">
+            <option value="markdown">Markdown</option>
+            <option value="json">JSON</option>
+            <option value="dot">DOT</option>
+          </select>
+        </div>
+        <pre id="map">Loading map…</pre>
+      </div>
     </section>
   </div>
   <script>
@@ -93,6 +136,7 @@
     const fields = document.querySelector("#fields");
     const output = document.querySelector("#output");
     const dataView = document.querySelector("#data");
+    const progressView = document.querySelector("#progress");
     const status = document.querySelector("#status");
     const runState = document.querySelector("#run-state");
     const values = {};
@@ -101,9 +145,9 @@
     let running = false;
 
     const specs = {
-      target: { label: "Target", key: "target" },
+      target: { label: "Targets", key: "target", area: true, hint: "One target per line" },
       ports: { label: "Ports", key: "ports", placeholder: "22,80,443" },
-      types: { label: "DNS types", key: "types", placeholder: "A,AAAA,MX,NS,TXT,PTR" },
+      types: { label: "DNS types", key: "types", placeholder: "A,AAAA,MX,NS,TXT,CNAME,PTR" },
       limit: { label: "Limit", key: "limit", number: true, placeholder: "10" },
       timeout: { label: "Timeout seconds", key: "timeout_sec", number: true, placeholder: "30" },
       engine: { label: "Scan engine", key: "engine", select: [["", "TCP connect"], ["nmap", "nmap, if installed"]] },
@@ -121,7 +165,9 @@
       category: { label: "Suite category", key: "category", categories: true },
       source: { label: "One suite source", key: "source", placeholder: "exiftool" },
       path: { label: "File or directory path", key: "path", placeholder: "/tmp/photo.jpg" },
-      repo: { label: "Git repository", key: "repo", placeholder: "/tmp/repo" }
+      repo: { label: "Git repository", key: "repo", placeholder: "/tmp/repo" },
+      nasa_key: { label: "NASA imagery key", key: "nasa_key", placeholder: "optional" },
+      allow_external: { label: "Allow links outside the LAN", key: "allow_external", check: true }
     };
 
     function show(name) {
@@ -156,7 +202,10 @@
       }
       const label = document.createElement("label");
       label.textContent = spec.label;
-      const input = spec.select || spec.categories ? document.createElement("select") : document.createElement("input");
+      let input;
+      if (spec.select || spec.categories) input = document.createElement("select");
+      else if (spec.area) input = document.createElement("textarea");
+      else input = document.createElement("input");
       input.dataset.field = spec.key;
       if (spec.categories) {
         for (const name of cmd.categories || []) {
@@ -176,7 +225,7 @@
         input.value = values[spec.key] || spec.select[0][0];
       } else {
         input.value = values[spec.key] || "";
-        input.placeholder = spec.key === "target" ? (cmd.hint || "") : (spec.placeholder || "");
+        input.placeholder = spec.key === "target" ? (cmd.hint || spec.hint || "") : (spec.placeholder || "");
         if (spec.number) input.inputMode = "numeric";
         if (spec.key === "target") input.required = !!cmd.needs_target;
       }
@@ -187,21 +236,23 @@
       remember();
       current = cmd;
       document.querySelector("#title").textContent = cmd.name;
-      document.querySelector("#desc").textContent = cmd.description;
+      document.querySelector("#desc").textContent = cmd.description + (cmd.args_hint ? " · " + cmd.args_hint : "");
       fields.replaceChildren();
       for (const name of cmd.fields || []) {
         if (specs[name]) addControl(specs[name], cmd);
       }
-      for (const button of menu.querySelectorAll("button")) {
+      for (const button of menu.querySelectorAll("button.cmd")) {
         button.classList.toggle("active", button.dataset.name === cmd.name);
       }
       show("run");
     }
 
     function renderMenu() {
+      const query = document.querySelector("#command-search").value.trim().toLowerCase();
       menu.replaceChildren();
       let group = "";
       for (const cmd of commands) {
+        if (query && !cmd.name.includes(query) && !(cmd.group || "").toLowerCase().includes(query)) continue;
         if (cmd.group !== group) {
           group = cmd.group || "Commands";
           const heading = document.createElement("h2");
@@ -210,10 +261,12 @@
         }
         const button = document.createElement("button");
         button.type = "button";
+        button.className = "cmd";
         button.textContent = cmd.name;
         button.dataset.name = cmd.name;
         button.onclick = () => select(cmd);
         menu.appendChild(button);
+        if (current && current.name === cmd.name) button.classList.add("active");
       }
       const filter = document.querySelector("#result-filter");
       const selected = filter.value;
@@ -238,47 +291,118 @@
       const version = await (await fetch("/api/version")).json();
       document.querySelector("#version").textContent = version.line || version.version || "";
     }
+    document.querySelector("#command-search").oninput = () => renderMenu();
 
-    function bodyFromForm() {
+    function bodyFromForm(target) {
       const body = { command: current.name };
       for (const input of fields.querySelectorAll("[data-field]")) {
         const key = input.dataset.field;
-        if (input.type === "checkbox") body[key] = input.checked;
-        else if (input.inputMode === "numeric") body[key] = Number(input.value || 0);
+        if (key === "target") body.target = target;
+        else if (input.type === "checkbox") body[key] = input.checked;
+        else if (input.inputMode === "numeric") body[key] = Math.trunc(Number(input.value || 0)) || 0;
         else body[key] = input.value.trim();
       }
       return body;
     }
 
+    function targetsFromForm() {
+      const input = fields.querySelector('[data-field="target"]');
+      const raw = input ? input.value : "";
+      const lines = raw.split(/\n/).map((line) => line.trim()).filter(Boolean);
+      return lines.length ? lines : [""];
+    }
+
+    function handleEvent(event, payload) {
+      if (event === "progress") {
+        progressView.classList.remove("hidden");
+        progressView.textContent += (progressView.textContent ? "\n" : "") + payload.line;
+        progressView.scrollTop = progressView.scrollHeight;
+        return;
+      }
+      if (event !== "result") return;
+      const block = payload.text || payload.error || "No output.";
+      output.textContent += (output.textContent && output.textContent !== "Running…" ? "\n" : "") + block;
+      if (output.textContent.startsWith("Running…")) output.textContent = block;
+      if (payload.data) {
+        const pretty = JSON.stringify(payload.data, null, 2);
+        dataView.textContent = dataView.textContent ? dataView.textContent + "\n" + pretty : pretty;
+        dataView.classList.remove("hidden");
+      }
+      if (payload.error) {
+        runState.textContent = "Failed";
+        runState.className = "bad";
+        status.textContent = payload.error;
+      }
+    }
+
+    async function runOne(body) {
+      const response = await fetch("/api/run?stream=1", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      if (!response.ok) {
+        const text = (await response.text()).trim();
+        throw new Error(text || response.statusText);
+      }
+      const reader = response.body.getReader();
+      const decoder = new TextDecoder();
+      let buf = "";
+      let sawResult = false;
+      while (true) {
+        const chunk = await reader.read();
+        if (chunk.done) break;
+        buf += decoder.decode(chunk.value, { stream: true });
+        let split;
+        while ((split = buf.indexOf("\n\n")) >= 0) {
+          const block = buf.slice(0, split);
+          buf = buf.slice(split + 2);
+          let event = "message";
+          let data = "";
+          for (const line of block.split("\n")) {
+            if (line.startsWith("event:")) event = line.slice(6).trim();
+            if (line.startsWith("data:")) data += line.slice(5).trim();
+          }
+          if (!data) continue;
+          const payload = JSON.parse(data);
+          handleEvent(event, payload);
+          if (event === "result") sawResult = true;
+        }
+      }
+      if (!sawResult) throw new Error("The run ended without a result.");
+    }
+
+    function setBusy(busy) {
+      form.querySelector("button.run").disabled = busy;
+      for (const control of document.querySelectorAll("#fields input, #fields select, #fields textarea, #menu button, #command-search")) {
+        control.disabled = busy;
+      }
+    }
+
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (running) return;
+      if (running || !current) return;
       running = true;
-      form.querySelector("button.run").disabled = true;
+      setBusy(true);
       runState.textContent = "Running";
-      runState.className = "";
+      runState.className = "warn";
       status.textContent = "Running " + current.name + "…";
-      output.textContent = "Running…";
+      output.textContent = "";
+      dataView.textContent = "";
       dataView.classList.add("hidden");
+      progressView.textContent = "";
+      progressView.classList.remove("hidden");
+      const jobs = targetsFromForm().map((target) => bodyFromForm(target));
       const started = performance.now();
+      let failed = false;
       try {
-        const response = await fetch("/api/run", {
-          method: "POST",
-          headers: { "Content-Type": "application/json" },
-          body: JSON.stringify(bodyFromForm())
-        });
-        const payload = await response.json();
-        const seconds = ((performance.now() - started) / 1000).toFixed(1);
-        output.textContent = payload.text || payload.error || "No output.";
-        if (payload.data) {
-          dataView.textContent = JSON.stringify(payload.data, null, 2);
-          dataView.classList.remove("hidden");
+        for (const body of jobs) {
+          if (body.target) output.textContent += (output.textContent ? "\n" : "") + "--- " + body.target + " ---\n";
+          await runOne(body);
+          if (runState.className === "bad") failed = true;
         }
-        if (!response.ok || payload.error) {
-          runState.textContent = "Failed";
-          runState.className = "bad";
-          status.textContent = (payload.error || response.statusText) + " · " + seconds + "s";
-        } else {
+        const seconds = ((performance.now() - started) / 1000).toFixed(1);
+        if (!failed) {
           runState.textContent = "Finished";
           runState.className = "ok";
           status.textContent = "Finished in " + seconds + "s";
@@ -286,26 +410,22 @@
       } catch (err) {
         runState.textContent = "Failed";
         runState.className = "bad";
-        output.textContent = String(err);
+        output.textContent += String(err);
         status.textContent = String(err);
       } finally {
         running = false;
-        form.querySelector("button.run").disabled = false;
+        setBusy(false);
       }
     };
 
     document.querySelector("#copy").onclick = async () => {
-      const text = output.textContent + (dataView.classList.contains("hidden") ? "" : "\n" + dataView.textContent);
+      const text = [progressView.textContent, output.textContent, dataView.classList.contains("hidden") ? "" : dataView.textContent].filter(Boolean).join("\n");
       await navigator.clipboard.writeText(text);
       status.textContent = "Copied.";
     };
 
     function showRecord(row) {
-      const lines = [
-        row.command + " · " + (row.status || ""),
-        row.started_at || "",
-        ""
-      ];
+      const lines = [row.command + " · " + (row.status || ""), row.started_at || "", ""];
       if (row.error) lines.push(row.error, "");
       if (row.stdout) lines.push(row.stdout, "");
       if (row.payload) {
@@ -319,10 +439,7 @@
       const command = document.querySelector("#result-filter").value;
       const view = document.querySelector("#result-table");
       const rows = await (await fetch("/api/results?command=" + encodeURIComponent(command))).json();
-      if (!rows.length) {
-        view.textContent = "No stored results.";
-        return;
-      }
+      if (!rows.length) { view.textContent = "No stored results."; return; }
       const table = document.createElement("table");
       table.innerHTML = "<tr><th>When</th><th>Command</th><th>Status</th></tr>";
       for (const row of rows) {
@@ -342,11 +459,26 @@
       view.replaceChildren(table);
     }
     document.querySelector("#result-filter").onchange = () => loadResults();
+    document.querySelector("#prune").onclick = async () => {
+      const older = document.querySelector("#older-than").value.trim() || "30d";
+      const response = await fetch("/api/results/prune", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ older_than: older }) });
+      const payload = await response.json();
+      status.textContent = response.ok ? "Pruned " + payload.deleted + " records." : (payload.error || response.statusText);
+      loadResults();
+    };
+    document.querySelector("#clear-results").onclick = async () => {
+      const response = await fetch("/api/results/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
+      const payload = await response.json();
+      status.textContent = response.ok ? "Cleared " + payload.deleted + " records." : (payload.error || response.statusText);
+      loadResults();
+    };
 
     async function loadMap() {
-      const payload = await (await fetch("/api/map")).json();
-      document.querySelector("#map").textContent = payload.markdown || "No LAN map stored yet.";
+      const format = document.querySelector("#map-format").value;
+      const payload = await (await fetch("/api/map?format=" + encodeURIComponent(format))).json();
+      document.querySelector("#map").textContent = payload.text || payload.markdown || "No LAN map stored yet.";
     }
+    document.querySelector("#map-format").onchange = () => loadMap();
 
     loadCommands().catch((err) => { output.textContent = String(err); });
   </script>

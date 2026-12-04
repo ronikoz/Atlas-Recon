@@ -4,7 +4,7 @@ Atlas-Recon is an open-source command-line toolkit for authorized network scanni
 
 [![License: MIT](https://img.shields.io/badge/License-MIT-yellow.svg)](./LICENSE)
 [![Go Version](https://img.shields.io/badge/Go-1.24+-blue)](https://go.dev/)
-[![Version](https://img.shields.io/badge/version-0.8.0-blue)]()
+[![Version](https://img.shields.io/badge/version-0.9.0-blue)]()
 [![Status](https://img.shields.io/badge/Status-In%20Development-orange)]()
 
 ## Legal Disclaimer
@@ -22,14 +22,16 @@ By using Atlas-Recon, you are responsible for complying with applicable laws, ob
 
 ## Current version
 
-**0.8.0.** `ct version` prints `Atlas-Recon 0.8.0`. Release builds replace that line with the git commit and build date.
+**0.9.0.** `ct version` prints `Atlas-Recon 0.9.0`. Release builds replace that line with the git commit and build date.
 
-Fixes in this version:
+This version:
 
-- The local GUI rejects a cross-site browser request before it runs a command, and it accepts a run only when the body is `application/json`.
-- A multi-target `--json` run prints one JSON array. A single target still prints one JSON object.
-- `ct osint --suite` accepts `--path` and `--repo`, so exiftool, gitleaks, and trufflehog receive the file or repository they need.
-- The GUI shows only the inputs for the selected command, including suite category, path, and repository.
+- Opens `ct gui` in a desktop application window when Chrome, Chromium, Edge, or Brave is installed, and falls back to the system browser.
+- Shows every command in a grouped interface: scan, DNS, web, recon, OSINT, the optional suite, phone, geo, conflict, markets, social, flight, war, report, and LAN discover, crawl, and map.
+- Streams live progress, including LAN host and page counts, and can run one target per line.
+- Stores results with filter, prune, and clear. The LAN map can be shown as Markdown, JSON, or DOT.
+- Fills DNS TTLs from the system resolver, and fills phone line type and carrier from the numbering plan.
+- Keeps the 0.8.0 fixes: cross-site GUI requests are rejected, a multi-target `--json` run is one array, and `ct osint --suite` accepts `--path` and `--repo`.
 
 ## Current Status
 
@@ -196,8 +198,9 @@ apikeys:
 Environment overrides:
 
 - `CT_CONFIG` — config path when `--config` is not set.
-- `CT_PYTHON` — Python executable when config doesn't set `paths.python`.
 - `CT_API_*` — API keys set via environment take precedence over config file values.
+
+`paths.python` and `CT_PYTHON` are ignored. Atlas-Recon does not run Python.
 
 ## Architecture
 
@@ -233,9 +236,7 @@ internal/tui/               Bubble Tea terminal dashboard
 
 `ct osint --suite --category domain_dns example.com` runs programs such as `subfinder` or `amass` only when they are already installed. A missing program is reported as skipped. `ct scan --engine nmap` does the same for `nmap`.
 
-`ct gui` serves the graphical interface on `127.0.0.1` and opens a browser. The page groups commands, shows only the fields each command uses, and keeps stored results and the LAN map beside the run. It refuses any bind address that is not loopback, and it refuses a cross-site request.
-
-The files under `plugins/python/` are the previous implementations. The CLI, dashboard, and GUI do not run them.
+`ct gui` serves the graphical interface on `127.0.0.1` and opens it in an application window when a Chromium-based browser is installed. The page groups every command, shows only that command’s inputs, streams progress, and keeps stored results and the LAN map beside the run. It refuses any bind address that is not loopback, and it refuses a cross-site request.
 
 ## Development
 
@@ -262,6 +263,9 @@ Before submitting changes:
 | Dashboard and GUI on the Go engine | ✅ |
 | Native replacements for the former Python commands | ✅ |
 | Rate limiter, HTTP client, version command | ✅ |
+| LAN progress in the dashboard and GUI | ✅ |
+| DNS TTL and phone carrier / line type | ✅ |
+| Local GUI as a desktop window | ✅ |
 
 See [docs/plans/](./docs/plans/) for detailed implementation plans and the [comprehensive tasks document](./docs/plans/2026-05-19-comprehensive-tasks.md).
 

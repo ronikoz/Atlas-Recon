@@ -43,33 +43,34 @@ type Info struct {
 
 // Request is one command invocation.
 type Request struct {
-	Command     string        `json:"command"`
-	Target      string        `json:"target"`
-	Ports       string        `json:"ports"`
-	Types       string        `json:"types"`
-	Limit       int           `json:"limit"`
-	Timeout     time.Duration `json:"-"`
-	TimeoutSec  int           `json:"timeout_sec"`
-	Insecure    bool          `json:"insecure"`
-	CIDR        string        `json:"cidr"`
-	Local       bool          `json:"local"`
-	Depth       int           `json:"depth"`
-	MaxPages    int           `json:"max_pages"`
-	MaxHosts    int           `json:"max_hosts"`
-	Inspect     bool          `json:"inspect"`
-	MapFormat   string        `json:"format"`
-	Radius      int           `json:"radius"`
-	Title       string        `json:"title"`
-	EnrichDNS   bool          `json:"enrich_dns"`
-	Suite       bool          `json:"suite"`
-	Category    string        `json:"category"`
-	Source      string        `json:"source"`
-	Path        string        `json:"path"`
-	Repo        string        `json:"repo"`
-	Engine      string        `json:"engine"`
-	NASAKey     string        `json:"nasa_key"`
-	Concurrency int           `json:"-"`
-	Config      config.Config `json:"-"`
+	Command       string        `json:"command"`
+	Target        string        `json:"target"`
+	Ports         string        `json:"ports"`
+	Types         string        `json:"types"`
+	Limit         int           `json:"limit"`
+	Timeout       time.Duration `json:"-"`
+	TimeoutSec    int           `json:"timeout_sec"`
+	Insecure      bool          `json:"insecure"`
+	CIDR          string        `json:"cidr"`
+	Local         bool          `json:"local"`
+	Depth         int           `json:"depth"`
+	MaxPages      int           `json:"max_pages"`
+	MaxHosts      int           `json:"max_hosts"`
+	Inspect       bool          `json:"inspect"`
+	MapFormat     string        `json:"format"`
+	Radius        int           `json:"radius"`
+	Title         string        `json:"title"`
+	EnrichDNS     bool          `json:"enrich_dns"`
+	Suite         bool          `json:"suite"`
+	Category      string        `json:"category"`
+	Source        string        `json:"source"`
+	Path          string        `json:"path"`
+	Repo          string        `json:"repo"`
+	Engine        string        `json:"engine"`
+	NASAKey       string        `json:"nasa_key"`
+	AllowExternal bool          `json:"allow_external"`
+	Concurrency   int           `json:"-"`
+	Config        config.Config `json:"-"`
 }
 
 // Result is text for a terminal and a typed payload for the GUI.
@@ -88,7 +89,7 @@ func Commands() []Info {
 		{Name: "osint", Group: "Recon", Description: "Certificates, WHOIS, and DNS", NeedsTarget: true, Hint: "example.com", ArgsHint: "--enrich-dns", Fields: []string{"target", "limit", "enrich_dns"}},
 		{Name: "osint suite", Group: "Recon", Description: "Optional external OSINT tools", NeedsTarget: false, Hint: "example.com or a file path", ArgsHint: "--category leaks --path /tmp/repo", Fields: []string{"target", "category", "source", "path", "repo", "limit"}, Categories: suite.Categories()},
 		{Name: "phone", Group: "Recon", Description: "Phone number links", NeedsTarget: true, Hint: "+14155552671", Fields: []string{"target"}},
-		{Name: "geo", Group: "Intelligence", Description: "Geocode a place", NeedsTarget: true, Hint: "Paris, France", Fields: []string{"target", "radius"}},
+		{Name: "geo", Group: "Intelligence", Description: "Geocode a place", NeedsTarget: true, Hint: "Paris, France", ArgsHint: "--radius 25 --nasa-key", Fields: []string{"target", "radius", "nasa_key"}},
 		{Name: "conflict", Group: "Intelligence", Description: "GDELT articles", NeedsTarget: true, Hint: "regional security", ArgsHint: "--limit 10", Fields: []string{"target", "limit"}},
 		{Name: "markets", Group: "Intelligence", Description: "Polymarket events", NeedsTarget: true, Hint: "election", ArgsHint: "--limit 5", Fields: []string{"target", "limit"}},
 		{Name: "social", Group: "Intelligence", Description: "Bluesky posts", NeedsTarget: true, Hint: "jay.bsky.team", ArgsHint: "--limit 10", Fields: []string{"target", "limit"}},
@@ -96,7 +97,7 @@ func Commands() []Info {
 		{Name: "war", Group: "Intelligence", Description: "ISW reports and map links", NeedsTarget: true, Hint: "48.4,31.1", Fields: []string{"target", "limit"}},
 		{Name: "report", Group: "Reports", Description: "Markdown report from stored results", ArgsHint: "--title Weekly", Fields: []string{"title"}},
 		{Name: "lan discover", Group: "LAN", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443", Fields: []string{"target", "cidr", "ports", "local", "inspect", "max_hosts", "timeout"}},
-		{Name: "lan crawl", Group: "LAN", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20", Fields: []string{"target", "cidr", "ports", "depth", "max_pages", "max_hosts", "timeout"}},
+		{Name: "lan crawl", Group: "LAN", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20", Fields: []string{"target", "cidr", "ports", "depth", "max_pages", "max_hosts", "timeout", "allow_external"}},
 		{Name: "lan map", Group: "LAN", Description: "Show the stored LAN map", ArgsHint: "--format markdown", Fields: []string{"format"}},
 	}
 }
@@ -142,6 +143,10 @@ func ApplyArgs(req *Request, args []string) {
 			req.Repo = flagValue(arg, value, &i)
 		case arg == "--engine" || strings.HasPrefix(arg, "--engine="):
 			req.Engine = flagValue(arg, value, &i)
+		case arg == "--nasa-key" || strings.HasPrefix(arg, "--nasa-key="):
+			req.NASAKey = flagValue(arg, value, &i)
+		case arg == "--allow-external-links":
+			req.AllowExternal = true
 		case arg == "--local":
 			req.Local = true
 		case arg == "--insecure":

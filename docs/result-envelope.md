@@ -4,20 +4,19 @@ Canonical JSON output schemas for Atlas-Recon commands. Every command that suppo
 
 ---
 
-## `runner.Result` — Universal Plugin Envelope
+## Native command JSON
 
-**Package:** `internal/runner`
-**Go type:** `runner.Result`
+Every command prints its own typed payload with `--json`. A single target is one JSON object. `--targets-file` with more than one target prints one JSON array of those payloads.
 
-Used by Python-plugin-backed commands (`osint`, `recon`, `phone`, `geo`, `conflict`, `markets`, `social`, `flight`, `war`, `report`) and by native commands when explicitly run with `--plugin` (`dns --plugin`, `web --plugin`, or either command with `--targets-file`). The CLI wraps each plugin invocation in this envelope so automation has a single stable outer shape regardless of which plugin ran.
+`runner.Result` is the job record used by the terminal dashboard and by stored results. Commands no longer run Python plugins.
 
 ### Fields
 
 | Field | JSON key | Type | Description |
 |---|---|---|---|
 | `ID` | `id` | string | UUID in `{prefix}-{uuid}` form (e.g. `dns-a1b2c3d4-...`). Unique per invocation. Always present. |
-| `Command` | `command` | string | The Python executable used (`python3` or path). Always present. |
-| `Args` | `args` | array of strings | Full argument list passed to the subprocess: `[script_path, target, flags...]`. Always present. |
+| `Command` | `command` | string | The Atlas-Recon command name. Always present. |
+| `Args` | `args` | array of strings | Arguments for that command. Always present. |
 | `StartedAt` | `started_at` | string (RFC 3339) | Wall-clock time when the subprocess was started. Always present. |
 | `FinishedAt` | `finished_at` | string (RFC 3339) | Wall-clock time when the subprocess exited. Always present. |
 | `DurationMs` | `duration_ms` | integer | Wall-clock duration in milliseconds. Computed as `finished_at - started_at`. Always present. |
@@ -72,14 +71,7 @@ Used by Python-plugin-backed commands (`osint`, `recon`, `phone`, `geo`, `confli
 
 ### Multi-target output (JSON array)
 
-When `--targets-file` is used with `--json`, the output is a JSON **array** of `runner.Result` objects:
-
-```json
-[
-  { "id": "dns-...", "command": "python3", "args": [...], ... },
-  { "id": "dns-...", "command": "python3", "args": [...], ... }
-]
-```
+When `--targets-file` is used with `--json` and the file has more than one target, the output is a JSON **array** of that command’s payload. A single target stays one object.
 
 ---
 

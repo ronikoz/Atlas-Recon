@@ -502,7 +502,11 @@ func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int
 
 	var allResults []*crawl.DiscoveryResult
 	for _, cidr := range cidrs {
-		result, err := crawl.RunDiscovery(cidr, ports, maxHosts, cfg.Concurrency, timeout)
+		result, err := crawl.RunDiscoveryProgress(cidr, ports, maxHosts, cfg.Concurrency, timeout, func(p crawl.HostProgress) {
+			if !cfg.Output.JSON {
+				fmt.Fprintf(os.Stderr, "Scanning %s... %d/%d hosts, %d open ports\n", p.CIDR, p.Done, p.Total, p.OpenPorts)
+			}
+		})
 		if err != nil {
 			if !cfg.Output.JSON {
 				fmt.Fprintf(os.Stderr, "discovery error for %s: %v\n", cidr, err)
@@ -630,7 +634,11 @@ func runLanCrawl(cidrStr string, useLocal bool, portSpec string, maxHosts int, t
 	var seedURLs []string
 	for _, cidr := range cidrs {
 		graphScan.CIDRs = append(graphScan.CIDRs, cidr.String())
-		result, err := crawl.RunDiscovery(cidr, ports, maxHosts, cfg.Concurrency, timeout)
+		result, err := crawl.RunDiscoveryProgress(cidr, ports, maxHosts, cfg.Concurrency, timeout, func(p crawl.HostProgress) {
+			if !cfg.Output.JSON {
+				fmt.Fprintf(os.Stderr, "Scanning %s... %d/%d hosts, %d open ports\n", p.CIDR, p.Done, p.Total, p.OpenPorts)
+			}
+		})
 		if err != nil {
 			if !cfg.Output.JSON {
 				fmt.Fprintf(os.Stderr, "discovery error for %s: %v\n", cidr, err)
@@ -653,6 +661,11 @@ func runLanCrawl(cidrStr string, useLocal bool, portSpec string, maxHosts int, t
 		Timeout:       timeout,
 		AllowExternal: allowExternal,
 		AllowedCIDRs:  cidrs,
+		Progress: func(ev crawl.ProgressEvent) {
+			if !cfg.Output.JSON {
+				fmt.Fprintf(os.Stderr, "Crawling... page %d/%d, depth %d/%d\n", ev.Visited, maxPages, ev.Depth, depth)
+			}
+		},
 	})
 	for _, page := range crawlResult.Pages {
 		graphScan.Pages = append(graphScan.Pages, graph.PageNode{

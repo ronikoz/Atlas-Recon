@@ -67,7 +67,7 @@ func TestCommandFieldsMatchTheForm(t *testing.T) {
 		"engine": true, "insecure": true, "cidr": true, "local": true, "depth": true,
 		"max_pages": true, "max_hosts": true, "inspect": true, "format": true,
 		"radius": true, "title": true, "enrich_dns": true, "category": true,
-		"source": true, "path": true, "repo": true,
+		"source": true, "path": true, "repo": true, "nasa_key": true, "allow_external": true,
 	}
 	seen := map[string]bool{}
 	for _, cmd := range Commands() {

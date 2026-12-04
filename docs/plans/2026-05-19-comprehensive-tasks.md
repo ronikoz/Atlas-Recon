@@ -4,26 +4,26 @@
 **Method:** KISS — every task is atomic, testable, and <200 lines changed where possible.
 **Project:** Open-source (MIT) · Educational and authorized testing only · [Legal Disclaimer](../README.md#legal-disclaimer)
 
-### Progress: 48/72 tasks (67%) · Phases 1-5 done · Phase 6 initial done · 100+ tests · 9 packages
+### Progress: complete through 0.9.0
 
-| Phase | Tasks Complete | Status |
-|---|---|---|
-| 1: Tests & Contracts | 7/7 | ✅ |
-| 2: Native DNS + Web | 13/13 | ✅ |
-| 3: LAN Discovery Core | 8/8 | ✅ |
-| 4: HTTP Inspection | 3/3 | ✅ |
-| 5: Graph & Exporters | 9/9 | ✅ |
-| **6: Bounded Crawler** | 8/9 | **initial complete** |
-| 7: TUI LAN | 0/4 | **← Next** |
-| 8: Plugin Migration | 0/12 | ⬜ |
-| 9: Infrastructure | 0/7 | ⬜ |
+Phases 1–9 are in the tree. Do not restart Phase 7. The checkboxes later in this file are the original May 2026 list and are stale where they still say the work is open.
 
-### What's Next: Phase 7 Tasks
+| Phase | Status |
+|---|---|
+| 1–5: tests, DNS, web, LAN discovery, inspection, graph | ✅ |
+| 6: bounded crawler, including progress callbacks | ✅ |
+| 7: LAN commands, live progress, and map in the dashboard | ✅ |
+| 8: native recon, report, geo, OSINT, phone, flight, markets, conflict, social, war | ✅ Python plugins are removed. There is no `--plugin` fallback. |
+| 9: rate limiter, HTTP client, `ct version`, goreleaser ldflags, CI smoke test | ✅ Scan `--engine nmap` runs nmap when it is installed. |
 
-- [ ] 7.1 — `internal/tui/tui.go` — add native LAN commands to menu
-- [ ] 7.2 — `internal/tui/tui.go` — stream LAN discovery progress
-- [ ] 7.3 — `internal/tui/tui.go` — stream LAN crawl progress
-- [ ] 7.4 — `internal/tui/tui.go` — render map summaries
+### What's Next
+
+Product polish on this engine. The language migration is finished.
+
+- [x] 7.1 — `internal/tui/tui.go` — add native LAN commands to menu
+- [x] 7.2 — `internal/tui/tui.go` — stream LAN discovery progress
+- [x] 7.3 — `internal/tui/tui.go` — stream LAN crawl progress
+- [x] 7.4 — `internal/tui/tui.go` — render map summaries
 
 ---
 
@@ -450,9 +450,9 @@
 ✅ Phase 1 (Tests/Contracts)
   ├─→ ✅ Phase 2 (Native DNS + Web)
   ├─→ ✅ Phase 3 (LAN Discovery) ──→ ✅ Phase 4 (HTTP Inspection)
-                                        └─→ ⬜ Phase 5 (Graph) ──→ ⬜ Phase 6 (Crawler) ──→ ⬜ Phase 7 (TUI LAN)
-                                                                                                  ⬜ Phase 8 (Plugin Migration)
-                                                                                                  ⬜ Phase 9 (Shared Infra)
+                                        └─→ ✅ Phase 5 (Graph) ──→ ✅ Phase 6 (Crawler) ──→ ✅ Phase 7 (TUI LAN)
+                                                                                                  ✅ Phase 8 (Native commands)
+                                                                                                  ✅ Phase 9 (Shared Infra)
 ```
 
 ---

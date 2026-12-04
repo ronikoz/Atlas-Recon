@@ -1,6 +1,10 @@
 package phone
 
-import "testing"
+import (
+	"testing"
+
+	"github.com/nyaruka/phonenumbers"
+)
 
 func TestAnalyzeUS(t *testing.T) {
 	got := Analyze("+1 415 555 2671")
@@ -12,6 +16,9 @@ func TestAnalyzeUS(t *testing.T) {
 	}
 	if got.Dorks["Facebook"] == "" {
 		t.Fatal("missing dork")
+	}
+	if got.LineType == "" {
+		t.Fatal("missing line type")
 	}
 }
 
@@ -25,6 +32,20 @@ func TestAnalyzeRejectsShort(t *testing.T) {
 func TestAnalyzeIsrael(t *testing.T) {
 	got := Analyze("+972501234567")
 	if !got.Valid || got.RegionCode != "IL" || got.CallingCode != "972" {
+		t.Fatalf("%+v", got)
+	}
+	if got.LineType == "" || got.Carrier == "" {
+		t.Fatalf("expected line type and carrier, got %+v", got)
+	}
+}
+
+func TestExampleMobileHasTypeAndCarrier(t *testing.T) {
+	example := phonenumbers.GetExampleNumberForType("IL", phonenumbers.MOBILE)
+	if example == nil {
+		t.Fatal("missing example")
+	}
+	got := Analyze(phonenumbers.Format(example, phonenumbers.E164))
+	if got.LineType != "MOBILE" || got.Carrier == "" || got.RegionCode != "IL" {
 		t.Fatalf("%+v", got)
 	}
 }

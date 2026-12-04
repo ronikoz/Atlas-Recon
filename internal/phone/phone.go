@@ -1,6 +1,4 @@
-// Package phone parses E.164 numbers and builds the same search links the
-// Python plugin produced. Carrier and line type need a numbering-plan database
-// this binary does not ship, so those fields stay empty.
+// Package phone parses E.164 numbers and builds search links.
 package phone
 
 import (
@@ -8,6 +6,8 @@ import (
 	"net/url"
 	"strings"
 	"unicode"
+
+	"github.com/nyaruka/phonenumbers"
 )
 
 // Result is a parsed phone number plus reconnaissance links.
@@ -19,6 +19,8 @@ type Result struct {
 	National      string            `json:"national,omitempty"`
 	RegionCode    string            `json:"region_code,omitempty"`
 	CallingCode   string            `json:"calling_code,omitempty"`
+	LineType      string            `json:"line_type,omitempty"`
+	Carrier       string            `json:"carrier,omitempty"`
 	Dorks         map[string]string `json:"dorks,omitempty"`
 	SocialLinks   map[string]string `json:"social_links,omitempty"`
 	Error         string            `json:"error,omitempty"`
@@ -26,6 +28,9 @@ type Result struct {
 
 // Analyze parses a phone number. The number should include a country code.
 func Analyze(number string) Result {
+	if parsed, ok := analyzeWithPlan(number); ok {
+		return parsed
+	}
 	out := Result{Input: strings.TrimSpace(number), Dorks: map[string]string{}, SocialLinks: map[string]string{}}
 	digits := digitsOnly(out.Input)
 	if out.Input == "" || len(digits) < 8 || len(digits) > 15 {
@@ -114,6 +119,12 @@ func Format(result Result) string {
 	fmt.Fprintf(&b, "E.164: %s\n", result.E164)
 	fmt.Fprintf(&b, "International: %s\n", result.International)
 	fmt.Fprintf(&b, "Region: %s (+%s)\n", result.RegionCode, result.CallingCode)
+	if result.LineType != "" {
+		fmt.Fprintf(&b, "Line type: %s\n", result.LineType)
+	}
+	if result.Carrier != "" {
+		fmt.Fprintf(&b, "Carrier: %s\n", result.Carrier)
+	}
 	b.WriteString("Social links:\n")
 	for name, link := range result.SocialLinks {
 		fmt.Fprintf(&b, "  %s: %s\n", name, link)
@@ -123,6 +134,65 @@ func Format(result Result) string {
 		fmt.Fprintf(&b, "  %s: %s\n", name, link)
 	}
 	return b.String()
+}
+
+func analyzeWithPlan(number string) (Result, bool) {
+	raw := strings.TrimSpace(number)
+	num, err := phonenumbers.Parse(raw, "")
+	if err != nil || !phonenumbers.IsPossibleNumber(num) {
+		return Result{}, false
+	}
+	region := phonenumbers.GetRegionCodeForNumber(num)
+	if region == "" {
+		return Result{}, false
+	}
+	e164 := phonenumbers.Format(num, phonenumbers.E164)
+	national := strings.TrimSpace(phonenumbers.Format(num, phonenumbers.NATIONAL))
+	out := Result{
+		Valid:         true,
+		Input:         raw,
+		E164:          e164,
+		International: strings.TrimSpace(phonenumbers.Format(num, phonenumbers.INTERNATIONAL)),
+		National:      national,
+		RegionCode:    region,
+		CallingCode:   fmt.Sprintf("%d", num.GetCountryCode()),
+		LineType:      lineTypeName(phonenumbers.GetNumberType(num)),
+		Dorks:         dorks(e164, digitsOnly(national)),
+		SocialLinks:   social(e164),
+	}
+	if carrier, err := phonenumbers.GetCarrierForNumber(num, "en"); err == nil {
+		out.Carrier = carrier
+	}
+	return out, true
+}
+
+func lineTypeName(kind phonenumbers.PhoneNumberType) string {
+	switch kind {
+	case phonenumbers.FIXED_LINE:
+		return "FIXED_LINE"
+	case phonenumbers.MOBILE:
+		return "MOBILE"
+	case phonenumbers.FIXED_LINE_OR_MOBILE:
+		return "FIXED_LINE_OR_MOBILE"
+	case phonenumbers.TOLL_FREE:
+		return "TOLL_FREE"
+	case phonenumbers.PREMIUM_RATE:
+		return "PREMIUM_RATE"
+	case phonenumbers.SHARED_COST:
+		return "SHARED_COST"
+	case phonenumbers.VOIP:
+		return "VOIP"
+	case phonenumbers.PERSONAL_NUMBER:
+		return "PERSONAL_NUMBER"
+	case phonenumbers.PAGER:
+		return "PAGER"
+	case phonenumbers.UAN:
+		return "UAN"
+	case phonenumbers.VOICEMAIL:
+		return "VOICEMAIL"
+	default:
+		return "UNKNOWN"
+	}
 }
 
 // callingCodes maps ITU prefixes to a region. Longer prefixes win.

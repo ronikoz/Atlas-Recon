@@ -2,7 +2,9 @@ package crawl
 
 import (
 	"encoding/json"
+	"fmt"
 	"net"
+	"strings"
 	"testing"
 	"time"
 
@@ -169,6 +171,26 @@ func TestDiscoveryResultJSONWithError(t *testing.T) {
 	}
 	if !contains(string(data), `"error":"something went wrong"`) {
 		t.Error("error field should be present when non-empty")
+	}
+}
+
+func TestDiscoveryProgressCountsHosts(t *testing.T) {
+	cidr, err := ParseCIDR("10.255.255.0/30")
+	if err != nil {
+		t.Fatal(err)
+	}
+	var seen []HostProgress
+	_, err = RunDiscoveryProgress(cidr, []int{1}, 10, 1, time.Second, func(p HostProgress) {
+		seen = append(seen, p)
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(seen) != 2 || seen[1].Done != 2 || seen[1].Total != 2 || seen[1].OpenPorts != 0 {
+		t.Fatalf("%+v", seen)
+	}
+	if !strings.Contains(fmt.Sprintf("Scanning %s... %d/%d hosts, %d open ports", seen[0].CIDR, seen[0].Done, seen[0].Total, seen[0].OpenPorts), "1/2 hosts") {
+		t.Fatal(seen[0])
 	}
 }
 
