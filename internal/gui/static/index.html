@@ -142,6 +142,7 @@
       <details id="lan-workflow">
         <summary style="color:var(--accent);font-size:12px;cursor:pointer;padding:6px 8px">LAN Workflow</summary>
         <div id="stepper" style="padding:4px 8px 8px">
+          <div class="step" data-step="devices">⓪ Devices</div>
           <div class="step" data-step="discover">① Discover</div>
           <div class="step" data-step="crawl">② Crawl</div>
           <div class="step" data-step="map">③ Map</div>
@@ -220,6 +221,7 @@
         <div class="tabs">
           <button id="tab-map-graph" class="active" type="button">Graph</button>
           <button id="tab-map-text" type="button">Text</button>
+          <button id="tab-map-events" type="button">Events</button>
         </div>
         <div id="map-toolbar" class="toolbar hidden">
           <label for="map-format">Format</label>
@@ -232,6 +234,13 @@
         <svg id="lan-graph"></svg>
         <div id="host-detail" class="card hidden"></div>
         <pre id="map" class="hidden">Loading map…</pre>
+        <div id="map-events" class="card hidden">
+          <div class="toolbar" style="margin-bottom:8px">
+            <strong>LAN Events</strong>
+            <button id="refresh-events" class="ghost" type="button">Refresh</button>
+          </div>
+          <div id="events-table"></div>
+        </div>
       </div>
     </section>
   </div>
@@ -335,7 +344,15 @@
       path: { label: "File or directory path", key: "path", placeholder: "/tmp/photo.jpg" },
       repo: { label: "Git repository", key: "repo", placeholder: "/tmp/repo" },
       nasa_key: { label: "NASA imagery key", key: "nasa_key", placeholder: "optional" },
-      allow_external: { label: "Allow links outside the LAN", key: "allow_external", check: true }
+      allow_external: { label: "Allow links outside the LAN", key: "allow_external", check: true },
+      status: { label: "Device status", key: "status", placeholder: "online|offline|idle|all" },
+      since: { label: "Since", key: "since", placeholder: "24h" },
+      event_type: { label: "Event type", key: "event_type", placeholder: "new_device" },
+      interval_sec: { label: "Interval seconds", key: "interval_sec", number: true, placeholder: "60" },
+      webhook_url: { label: "Webhook URL", key: "webhook_url", placeholder: "https://..." },
+      url: { label: "URL", key: "url", placeholder: "http://localhost:20211" },
+      api_key: { label: "API key", key: "api_key", placeholder: "optional" },
+      dry_run: { label: "Dry run (no writes)", key: "dry_run", check: true }
     };
 
     function uuid() {
@@ -665,6 +682,42 @@
       return span;
     }
 
+    function countryFlag(code) {
+      if (!code || code.length !== 2) return "";
+      const cc = code.toUpperCase();
+      return String.fromCodePoint(...[...cc].map(c => 127397 + c.charCodeAt(0)));
+    }
+
+    function statusDot(status) {
+      const s = (status || "").toLowerCase();
+      const cls = s === "online" ? "badge-green" : s === "idle" ? "badge-yellow" : "badge-red";
+      return badge(status || "unknown", cls);
+    }
+
+    function eventTypeBadge(typ) {
+      const t = typ || "";
+      let cls = "badge-grey";
+      if (t === "new_device") cls = "badge-green";
+      else if (t === "device_offline") cls = "badge-yellow";
+      else if (t === "new_port") cls = "badge-blue";
+      else if (t === "duplicate_mac") cls = "badge-red";
+      return badge(t, cls);
+    }
+
+    function renderEventsTable(events) {
+      return makeTable(
+        ["Type", "IP", "MAC", "Hostname", "Detail", "When"],
+        (events || []).map(e => [
+          eventTypeBadge(e.event_type),
+          e.ip || "",
+          e.mac || "",
+          e.hostname || "",
+          e.detail || "",
+          e.created_at || ""
+        ])
+      );
+    }
+
     function dnsTypeBadge(type) {
       const t = (type || "").toUpperCase();
       if (t === "A" || t === "AAAA") return badge(t, "badge-blue");
@@ -698,9 +751,24 @@
       dns(data) {
         const records = data.records || [];
         const el = document.createElement("div");
-        el.appendChild(makeTable(["Type", "Name", "Value", "TTL"], records.map(r => [
-          dnsTypeBadge(r.type), r.name || "", r.value || "", String(r.ttl ?? "")
-        ])));
+        if (data.dnssec) {
+          const row = document.createElement("p");
+          const chain = data.dnssec.chain || "unsigned";
+          let cls = "badge-grey";
+          if (chain === "valid") cls = "badge-green";
+          else if (chain === "broken") cls = "badge-yellow";
+          row.appendChild(badge("DNSSEC: " + chain + (chain === "valid" ? " ✓" : chain === "broken" ? " ⚠" : ""), cls));
+          el.appendChild(row);
+        }
+        const geoByIP = {};
+        for (const g of (data.geoip || [])) {
+          if (g && g.ip) geoByIP[g.ip] = g;
+        }
+        el.appendChild(makeTable(["Type", "Name", "Value", "TTL", "Geo"], records.map(r => {
+          const g = geoByIP[r.value];
+          const geo = g ? `${g.as || ""} ${g.country_code || ""}`.trim() : "";
+          return [dnsTypeBadge(r.type), r.name || "", r.value || "", String(r.ttl ?? ""), geo];
+        })));
         return el;
       },
       web(data) {
@@ -720,6 +788,134 @@
           tls.textContent = `TLS subject: ${data.tls.subject || ""} · issuer: ${data.tls.issuer || ""} · expires: ${data.tls.not_after || ""}`;
           el.appendChild(tls);
         }
+        if (data.security_headers) {
+          const sec = data.security_headers;
+          const card = document.createElement("div");
+          card.id = "security-headers-section";
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:12px 0 6px;font-size:14px";
+          h.textContent = "Security Headers ";
+          h.appendChild(badge(sec.grade || "?", sec.grade === "A+" || sec.grade === "A" ? "badge-green" : sec.grade === "F" || sec.grade === "D" ? "badge-red" : "badge-yellow"));
+          card.appendChild(h);
+          const rows = [
+            ["Strict-Transport-Security", sec.strict_transport_security],
+            ["Content-Security-Policy", sec.content_security_policy],
+            ["X-Frame-Options", sec.x_frame_options],
+            ["X-Content-Type-Options", sec.x_content_type_options],
+            ["Referrer-Policy", sec.referrer_policy],
+            ["Permissions-Policy", sec.permissions_policy]
+          ].map(([name, entry]) => {
+            const present = entry && entry.present;
+            const valid = entry && entry.valid;
+            const mark = present ? (valid ? "✓" : "⚠") : "✗";
+            const cls = present ? (valid ? "badge-green" : "badge-yellow") : "badge-red";
+            return [name, badge(mark, cls), (entry && entry.value) || ""];
+          });
+          card.appendChild(makeTable(["Header", "Status", "Value"], rows));
+          el.appendChild(card);
+        }
+        if (data.cookies && data.cookies.length) {
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:12px 0 6px;font-size:14px";
+          h.textContent = "Cookies";
+          el.appendChild(h);
+          el.appendChild(makeTable(["Name", "Secure", "HttpOnly", "SameSite", "Issues"], data.cookies.map(c => [
+            c.name || "",
+            c.secure ? "✓" : "✗",
+            c.http_only ? "✓" : "✗",
+            c.same_site || "",
+            (c.issues || []).join("; ")
+          ])));
+        }
+        if (data.technologies && data.technologies.length) {
+          const techSec = document.createElement("div");
+          techSec.id = "technologies-section";
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:12px 0 6px;font-size:14px";
+          h.textContent = "Technologies";
+          techSec.appendChild(h);
+          const byCat = {};
+          for (const t of data.technologies) {
+            const cat = t.category || "Other";
+            (byCat[cat] = byCat[cat] || []).push(t);
+          }
+          for (const [cat, items] of Object.entries(byCat)) {
+            const row = document.createElement("p");
+            row.append(document.createTextNode(cat + ": "));
+            items.forEach((t, i) => {
+              if (i) row.append(document.createTextNode(" "));
+              row.appendChild(badge(t.version ? `${t.name} ${t.version}` : t.name, "badge-blue"));
+            });
+            techSec.appendChild(row);
+          }
+          el.appendChild(techSec);
+        }
+        return el;
+      },
+      mailsec(data) {
+        const el = document.createElement("div");
+        const rowStatus = (ok, warn) => ok ? "badge-green" : (warn ? "badge-yellow" : "badge-red");
+        const spfOk = data.spf && data.spf.present && !(data.spf.issues || []).length;
+        const spfWarn = data.spf && data.spf.present;
+        const dmarcOk = data.dmarc && data.dmarc.present && data.dmarc.policy && data.dmarc.policy !== "none";
+        const dmarcWarn = data.dmarc && data.dmarc.present;
+        const dkimFound = (data.dkim || []).filter(d => d.present);
+        const rows = [
+          ["SPF", badge(spfOk ? "pass" : spfWarn ? "warn" : "fail", rowStatus(spfOk, spfWarn)),
+            data.spf && data.spf.present ? `${data.spf.all_qualifier || data.spf.policy || ""}` : "missing"],
+          ["DMARC", badge(dmarcOk ? "pass" : dmarcWarn ? "warn" : "fail", rowStatus(dmarcOk, dmarcWarn)),
+            data.dmarc && data.dmarc.present ? `${data.dmarc.policy || ""} (${data.dmarc.coverage_pct ?? 100}%)` : "missing"],
+          ["DKIM", badge(dkimFound.length ? "pass" : "fail", rowStatus(!!dkimFound.length, false)),
+            dkimFound.length ? dkimFound.map(d => `${d.selector} (${d.key_type || "?"} ${d.key_bits || ""})`.trim()).join(", ") : "not found"]
+        ];
+        el.appendChild(makeTable(["Check", "Status", "Detail"], rows));
+        return el;
+      },
+      ipgeo(data) {
+        const el = document.createElement("div");
+        if (data.is_private) {
+          el.appendChild(document.createTextNode(`${data.ip || ""} · private / reserved address`));
+          return el;
+        }
+        const flag = countryFlag(data.country_code);
+        const title = document.createElement("p");
+        title.innerHTML = `${escapeHtml(data.ip || "")} · ${flag} ${escapeHtml(data.country || "")} · ${escapeHtml(data.city || "")}`;
+        el.appendChild(title);
+        const meta = document.createElement("p");
+        meta.className = "muted";
+        meta.textContent = `ISP: ${data.isp || "-"} · ASN: ${data.as || "-"} · ${data.lat || 0}, ${data.lon || 0}`;
+        el.appendChild(meta);
+        if (data.lat != null && data.lon != null) {
+          const a = document.createElement("a");
+          a.href = `https://www.openstreetmap.org/?mlat=${data.lat}&mlon=${data.lon}#map=10/${data.lat}/${data.lon}`;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = "OpenStreetMap";
+          el.appendChild(a);
+        }
+        return el;
+      },
+      "lan devices"(data) {
+        const devices = Array.isArray(data) ? data : (data.devices || []);
+        const el = document.createElement("div");
+        el.appendChild(makeTable(
+          ["MAC", "IP", "Hostname", "Vendor", "Type", "Status", "Last seen"],
+          devices.map(d => [
+            d.mac || "",
+            d.ip || "",
+            d.hostname || d.custom_name || "",
+            d.vendor || "",
+            badge(d.device_type || "unknown", "badge-blue"),
+            statusDot(d.status),
+            d.last_seen || ""
+          ])
+        ));
+        return el;
+      },
+      "lan events"(data) {
+        const events = Array.isArray(data) ? data : (data.events || []);
+        const el = document.createElement("div");
+        el.appendChild(renderEventsTable(events));
         return el;
       },
       recon(data) {
@@ -832,8 +1028,24 @@
       },
       osint(data) {
         const el = document.createElement("div");
+        if (data.whois_parsed || data.parsed_whois) {
+          const parsed = data.whois_parsed || data.parsed_whois;
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:0 0 6px;font-size:14px";
+          h.textContent = "WHOIS";
+          el.appendChild(h);
+          const fields = [
+            ["Registrar", parsed.registrar],
+            ["Registered", parsed.registered],
+            ["Expires", parsed.expires],
+            ["Updated", parsed.updated],
+            ["Name servers", (parsed.name_servers || []).join(", ")],
+            ["Status", (parsed.status_codes || []).join(", ")]
+          ].filter(r => r[1]);
+          if (fields.length) el.appendChild(makeTable(["Field", "Value"], fields));
+        }
         const heading = document.createElement("h3");
-        heading.style.cssText = "margin:0 0 6px;font-size:14px";
+        heading.style.cssText = "margin:12px 0 6px;font-size:14px";
         heading.textContent = "Certificates / Subdomains";
         el.appendChild(heading);
         const subs = data.subdomains || [];
@@ -1168,14 +1380,16 @@
       step.onclick = () => {
         const name = step.dataset.step;
         if (name === "map") { show("map"); return; }
-        const cmdName = name === "discover" ? "lan discover" : "lan crawl";
+        const cmdName = name === "devices" ? "lan devices" : name === "discover" ? "lan discover" : "lan crawl";
         const cmd = commands.find(c => c.name === cmdName);
         if (!cmd) return;
-        values.local = true;
-        if (!values.ports) values.ports = "80,443,8080,8443";
+        if (name !== "devices") {
+          values.local = true;
+          if (!values.ports) values.ports = "80,443,8080,8443";
+        }
         select(cmd);
         const local = fields.querySelector('[data-field="local"]');
-        if (local) local.checked = true;
+        if (local && name !== "devices") local.checked = true;
       };
     });
 
@@ -1457,22 +1671,41 @@
         renderLanGraph(lastMapScan);
       }
     }
+    let eventsTimer = null;
+    function setMapTab(which) {
+      const graphBtn = document.querySelector("#tab-map-graph");
+      const textBtn = document.querySelector("#tab-map-text");
+      const eventsBtn = document.querySelector("#tab-map-events");
+      graphBtn.classList.toggle("active", which === "graph");
+      textBtn.classList.toggle("active", which === "text");
+      eventsBtn.classList.toggle("active", which === "events");
+      document.querySelector("#lan-graph").classList.toggle("hidden", which !== "graph");
+      document.querySelector("#map").classList.toggle("hidden", which !== "text");
+      document.querySelector("#map-toolbar").classList.toggle("hidden", which !== "text");
+      document.querySelector("#map-events").classList.toggle("hidden", which !== "events");
+      if (eventsTimer) { clearInterval(eventsTimer); eventsTimer = null; }
+      if (which === "events") {
+        loadLanEvents();
+        eventsTimer = setInterval(loadLanEvents, 30000);
+      }
+    }
+    async function loadLanEvents() {
+      try {
+        const events = await (await fetch("/api/lan/events?limit=50")).json();
+        const host = document.querySelector("#events-table");
+        host.replaceChildren(renderEventsTable(Array.isArray(events) ? events : []));
+      } catch (err) {
+        document.querySelector("#events-table").textContent = String(err);
+      }
+    }
     document.querySelector("#map-format").onchange = () => loadMap();
     document.querySelector("#tab-map-graph").onclick = () => {
-      document.querySelector("#tab-map-graph").classList.add("active");
-      document.querySelector("#tab-map-text").classList.remove("active");
-      document.querySelector("#lan-graph").classList.remove("hidden");
-      document.querySelector("#map").classList.add("hidden");
-      document.querySelector("#map-toolbar").classList.add("hidden");
+      setMapTab("graph");
       renderLanGraph(lastMapScan);
     };
-    document.querySelector("#tab-map-text").onclick = () => {
-      document.querySelector("#tab-map-text").classList.add("active");
-      document.querySelector("#tab-map-graph").classList.remove("active");
-      document.querySelector("#lan-graph").classList.add("hidden");
-      document.querySelector("#map").classList.remove("hidden");
-      document.querySelector("#map-toolbar").classList.remove("hidden");
-    };
+    document.querySelector("#tab-map-text").onclick = () => setMapTab("text");
+    document.querySelector("#tab-map-events").onclick = () => setMapTab("events");
+    document.querySelector("#refresh-events").onclick = () => loadLanEvents();
 
     function closeAllModals() {
       document.querySelector("#settings-modal").classList.add("hidden");
@@ -1608,6 +1841,61 @@
       maxRecordsInput.type = "number";
       maxRecordsInput.value = String(settings.storage_max_records || 1000);
       body.appendChild(maxRecordsInput);
+
+      const integHeading = document.createElement("h3");
+      integHeading.style.cssText = "margin:16px 0 8px;font-size:13px";
+      integHeading.textContent = "Integrations";
+      body.appendChild(integHeading);
+      addLabel("NetAlertX URL");
+      const naxURL = document.createElement("input");
+      naxURL.id = "set-netalertx-url";
+      naxURL.type = "text";
+      naxURL.placeholder = "http://localhost:20211";
+      naxURL.value = settings.netalertx_url || "";
+      body.appendChild(naxURL);
+      addLabel("NetAlertX key");
+      const naxKey = document.createElement("input");
+      naxKey.id = "set-netalertx-key";
+      naxKey.type = "password";
+      naxKey.value = localStorage.getItem("setting_netalertx_key") || "";
+      body.appendChild(naxKey);
+
+      const monHeading = document.createElement("h3");
+      monHeading.style.cssText = "margin:16px 0 8px;font-size:13px";
+      monHeading.textContent = "Monitor";
+      body.appendChild(monHeading);
+      addLabel("Webhook URL");
+      const webhookInput = document.createElement("input");
+      webhookInput.id = "set-webhook-url";
+      webhookInput.type = "text";
+      webhookInput.value = settings.webhook_url || "";
+      body.appendChild(webhookInput);
+      addLabel("Interval (s)");
+      const intervalInput = document.createElement("input");
+      intervalInput.id = "set-monitor-interval";
+      intervalInput.type = "number";
+      intervalInput.value = String(settings.monitor_interval_sec || 60);
+      body.appendChild(intervalInput);
+      const alerts = document.createElement("div");
+      alerts.style.cssText = "display:flex;flex-wrap:wrap;gap:10px;margin-top:8px";
+      const alertDefs = [
+        ["set-alert-new-device", "New device", settings.alert_new_device !== false],
+        ["set-alert-offline", "Offline", settings.alert_device_offline !== false],
+        ["set-alert-new-port", "New port", settings.alert_new_port !== false],
+        ["set-alert-dup-mac", "Duplicate MAC", settings.alert_duplicate_mac !== false]
+      ];
+      for (const [id, label, checked] of alertDefs) {
+        const wrap = document.createElement("label");
+        wrap.style.cssText = "display:flex;align-items:center;gap:4px;font-size:12px";
+        const cb = document.createElement("input");
+        cb.type = "checkbox";
+        cb.id = id;
+        cb.checked = !!checked;
+        wrap.append(cb, document.createTextNode(label));
+        alerts.appendChild(wrap);
+      }
+      body.appendChild(alerts);
+
       toggleNasa.onclick = () => {
         nasaInput.type = nasaInput.type === "password" ? "text" : "password";
       };
@@ -1620,11 +1908,19 @@
         apikeys: {
           nasa: document.querySelector("#set-nasa").value,
           opensky: document.querySelector("#set-opensky").value
-        }
+        },
+        netalertx_url: document.querySelector("#set-netalertx-url").value,
+        webhook_url: document.querySelector("#set-webhook-url").value,
+        monitor_interval_sec: Number(document.querySelector("#set-monitor-interval").value),
+        alert_new_device: document.querySelector("#set-alert-new-device").checked,
+        alert_device_offline: document.querySelector("#set-alert-offline").checked,
+        alert_new_port: document.querySelector("#set-alert-new-port").checked,
+        alert_duplicate_mac: document.querySelector("#set-alert-dup-mac").checked
       };
       localStorage.setItem("setting_nasa_key", payload.apikeys.nasa || "");
       localStorage.setItem("setting_opensky", payload.apikeys.opensky || "");
       localStorage.setItem("setting_timeout_sec", String(payload.timeout_sec || ""));
+      localStorage.setItem("setting_netalertx_key", document.querySelector("#set-netalertx-key").value || "");
       const resp = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
       const out = await resp.json().catch(() => ({}));
       const el = document.querySelector("#settings-status");

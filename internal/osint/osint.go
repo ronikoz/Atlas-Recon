@@ -22,15 +22,27 @@ type Options struct {
 	Timeout   time.Duration
 }
 
+// ParsedWhois holds commonly parsed WHOIS fields.
+type ParsedWhois struct {
+	Registrar    string   `json:"registrar,omitempty"`
+	Registered   string   `json:"registered,omitempty"`
+	Expires      string   `json:"expires,omitempty"`
+	Updated      string   `json:"updated,omitempty"`
+	NameServers  []string `json:"name_servers,omitempty"`
+	StatusCodes  []string `json:"status_codes,omitempty"`
+	DaysToExpiry int      `json:"days_to_expiry,omitempty"`
+}
+
 // Result is the native domain OSINT payload.
 type Result struct {
-	Domain     string              `json:"domain"`
-	Subdomains []string            `json:"subdomains"`
-	WHOIS      string              `json:"whois,omitempty"`
-	WHOISError string              `json:"whois_error,omitempty"`
-	DNS        map[string][]string `json:"dns,omitempty"`
-	Clusters   map[string][]string `json:"clusters,omitempty"`
-	CRTError   string              `json:"crt_error,omitempty"`
+	Domain      string              `json:"domain"`
+	Subdomains  []string            `json:"subdomains"`
+	WHOIS       string              `json:"whois,omitempty"`
+	WHOISError  string              `json:"whois_error,omitempty"`
+	ParsedWhois *ParsedWhois        `json:"whois_parsed,omitempty"`
+	DNS         map[string][]string `json:"dns,omitempty"`
+	Clusters    map[string][]string `json:"clusters,omitempty"`
+	CRTError    string              `json:"crt_error,omitempty"`
 }
 
 // Lookup gathers crt.sh names, optional WHOIS, and optional address records.
@@ -59,6 +71,9 @@ func Lookup(ctx context.Context, domain string, opts Options) (Result, error) {
 	out.WHOIS = whoisText
 	if whoisErr != nil {
 		out.WHOISError = whoisErr.Error()
+	} else if whoisText != "" {
+		parsed := ParseWhois(whoisText)
+		out.ParsedWhois = &parsed
 	}
 	if opts.EnrichDNS {
 		names := out.Subdomains

@@ -272,6 +272,76 @@ func newHandler(cfg config.Config, opts Options) (http.Handler, func()) {
 		writeJSON(w, map[string]any{"records": recordsOrEmpty(records), "total": total})
 	}))
 
+	mux.HandleFunc("/api/lan/devices", protect(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "GET required", http.StatusMethodNotAllowed)
+			return
+		}
+		if graphStore == nil {
+			http.Error(w, "graph store unavailable", http.StatusInternalServerError)
+			return
+		}
+		devices, err := graphStore.ListDevices()
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		q := r.URL.Query()
+		status := strings.ToLower(strings.TrimSpace(q.Get("status")))
+		limit := atoiDefault(q.Get("limit"), 0)
+		offset := atoiDefault(q.Get("offset"), 0)
+		var filtered []graph.DeviceRecord
+		for _, d := range devices {
+			if status != "" && status != "all" && !strings.EqualFold(d.Status, status) {
+				continue
+			}
+			filtered = append(filtered, d)
+		}
+		if offset > 0 {
+			if offset >= len(filtered) {
+				filtered = nil
+			} else {
+				filtered = filtered[offset:]
+			}
+		}
+		if limit > 0 && len(filtered) > limit {
+			filtered = filtered[:limit]
+		}
+		if filtered == nil {
+			filtered = []graph.DeviceRecord{}
+		}
+		writeJSON(w, filtered)
+	}))
+
+	mux.HandleFunc("/api/lan/events", protect(func(w http.ResponseWriter, r *http.Request) {
+		if r.Method != http.MethodGet {
+			http.Error(w, "GET required", http.StatusMethodNotAllowed)
+			return
+		}
+		if graphStore == nil {
+			http.Error(w, "graph store unavailable", http.StatusInternalServerError)
+			return
+		}
+		q := r.URL.Query()
+		limit := atoiDefault(q.Get("limit"), 50)
+		eventType := strings.TrimSpace(q.Get("type"))
+		var since time.Time
+		if sinceSpec := strings.TrimSpace(q.Get("since")); sinceSpec != "" {
+			if dur, err := time.ParseDuration(sinceSpec); err == nil {
+				since = time.Now().UTC().Add(-dur)
+			}
+		}
+		events, err := graphStore.ListEventsFiltered(limit, since, eventType)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		if events == nil {
+			events = []graph.EventRecord{}
+		}
+		writeJSON(w, events)
+	}))
+
 	mux.HandleFunc("/api/map", protect(func(w http.ResponseWriter, r *http.Request) {
 		store := graphStore
 		if store == nil {
@@ -443,6 +513,13 @@ type settingsPatch struct {
 		NASA    *string `json:"nasa"`
 		OpenSky *string `json:"opensky"`
 	} `json:"apikeys"`
+	NetAlertXURL      *string `json:"netalertx_url"`
+	WebhookURL        *string `json:"webhook_url"`
+	MonitorInterval   *int    `json:"monitor_interval_sec"`
+	AlertNewDevice    *bool   `json:"alert_new_device"`
+	AlertOffline      *bool   `json:"alert_device_offline"`
+	AlertNewPort      *bool   `json:"alert_new_port"`
+	AlertDuplicateMAC *bool   `json:"alert_duplicate_mac"`
 }
 
 func settingsView(cfg config.Config) map[string]any {
@@ -452,10 +529,17 @@ func settingsView(cfg config.Config) map[string]any {
 		opensky = cfg.APIKeys["opensky"]
 	}
 	return map[string]any{
-		"concurrency":         cfg.Concurrency,
-		"timeout_sec":         cfg.Timeouts.CommandSeconds,
-		"storage_max_records": cfg.Storage.MaxRecords,
-		"apikeys":             map[string]string{"nasa": nasa, "opensky": opensky},
+		"concurrency":           cfg.Concurrency,
+		"timeout_sec":           cfg.Timeouts.CommandSeconds,
+		"storage_max_records":   cfg.Storage.MaxRecords,
+		"apikeys":               map[string]string{"nasa": nasa, "opensky": opensky},
+		"netalertx_url":         cfg.Integrations.NetAlertX.URL,
+		"webhook_url":           cfg.Monitor.WebhookURL,
+		"monitor_interval_sec":  cfg.Monitor.IntervalSeconds,
+		"alert_new_device":      cfg.Monitor.AlertOn.NewDevice,
+		"alert_device_offline":  cfg.Monitor.AlertOn.DeviceOffline,
+		"alert_new_port":        cfg.Monitor.AlertOn.NewPort,
+		"alert_duplicate_mac":   cfg.Monitor.AlertOn.DuplicateMAC,
 	}
 }
 
@@ -490,7 +574,43 @@ func applySettingsPatch(cfg config.Config, body settingsPatch) (config.Config, e
 			cfg.APIKeys["opensky"] = *body.APIKeys.OpenSky
 		}
 	}
+	if body.NetAlertXURL != nil {
+		cfg.Integrations.NetAlertX.URL = strings.TrimSpace(*body.NetAlertXURL)
+	}
+	if body.WebhookURL != nil {
+		cfg.Monitor.WebhookURL = strings.TrimSpace(*body.WebhookURL)
+	}
+	if body.MonitorInterval != nil {
+		if *body.MonitorInterval < 5 || *body.MonitorInterval > 3600 {
+			return cfg, fmt.Errorf("monitor_interval_sec must be 5-3600")
+		}
+		cfg.Monitor.IntervalSeconds = *body.MonitorInterval
+	}
+	if body.AlertNewDevice != nil {
+		cfg.Monitor.AlertOn.NewDevice = *body.AlertNewDevice
+	}
+	if body.AlertOffline != nil {
+		cfg.Monitor.AlertOn.DeviceOffline = *body.AlertOffline
+	}
+	if body.AlertNewPort != nil {
+		cfg.Monitor.AlertOn.NewPort = *body.AlertNewPort
+	}
+	if body.AlertDuplicateMAC != nil {
+		cfg.Monitor.AlertOn.DuplicateMAC = *body.AlertDuplicateMAC
+	}
 	return cfg, nil
+}
+
+func atoiDefault(raw string, fallback int) int {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil {
+		return fallback
+	}
+	return n
 }
 
 func writeSettingsFile(live *liveConfig, cfg config.Config) error {

@@ -17,15 +17,17 @@ import (
 
 // Options configures the monitor loop.
 type Options struct {
-	CIDRs       []*net.IPNet
-	Ports       []int
-	Interval    time.Duration
-	Concurrency int
-	Timeout     time.Duration
-	WebhookURL  string
-	IPv6        bool
-	AlertOn     AlertConfig
-	Progress    func(string)
+	CIDRs         []*net.IPNet
+	Ports         []int
+	Interval      time.Duration
+	Concurrency   int
+	Timeout       time.Duration
+	WebhookURL    string
+	WebhookFormat string
+	WebhookSecret string
+	IPv6          bool
+	AlertOn       AlertConfig
+	Progress      func(string)
 }
 
 // AlertConfig selects which event types to emit.
@@ -136,7 +138,7 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 			if err := store.LogEvent(ev); err != nil {
 				return "", err
 			}
-			_ = webhook.Send(ctx, opts.WebhookURL, ev)
+			_ = sendWebhook(ctx, opts, ev)
 			newDevices++
 			events++
 		}
@@ -160,7 +162,7 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 						if err := store.LogEvent(ev); err != nil {
 							return "", err
 						}
-						_ = webhook.Send(ctx, opts.WebhookURL, ev)
+						_ = sendWebhook(ctx, opts, ev)
 						newPorts++
 						events++
 					}
@@ -189,7 +191,7 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 			if err := store.LogEvent(ev); err != nil {
 				return "", err
 			}
-			_ = webhook.Send(ctx, opts.WebhookURL, ev)
+			_ = sendWebhook(ctx, opts, ev)
 			offlineCount++
 			events++
 		}
@@ -211,7 +213,7 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 			if err := store.LogEvent(ev); err != nil {
 				return "", err
 			}
-			_ = webhook.Send(ctx, opts.WebhookURL, ev)
+			_ = sendWebhook(ctx, opts, ev)
 			dupes++
 			events++
 		}
@@ -219,6 +221,14 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 
 	return fmt.Sprintf("Scan complete: %d hosts, %d new devices, %d offline, %d new ports, %d duplicate MACs, %d events",
 		len(allHosts), newDevices, offlineCount, newPorts, dupes, events), nil
+}
+
+func sendWebhook(ctx context.Context, opts Options, ev graph.EventRecord) error {
+	return webhook.SendWith(ctx, webhook.Options{
+		URL:    opts.WebhookURL,
+		Format: opts.WebhookFormat,
+		Secret: opts.WebhookSecret,
+	}, ev)
 }
 
 func uniqueStrings(in []string) []string {

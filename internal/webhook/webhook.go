@@ -107,17 +107,31 @@ func buildPayload(opts Options, event graph.EventRecord) ([]byte, string, map[st
 }
 
 func formatText(event graph.EventRecord) string {
-	parts := []string{event.EventType}
+	prefix := event.EventType
+	switch event.EventType {
+	case "new_device":
+		prefix = "🚨 New device"
+	case "device_offline":
+		prefix = "⚠️ Device offline"
+	case "new_port":
+		prefix = "🔓 New port"
+	case "duplicate_mac":
+		prefix = "❗ Duplicate MAC"
+	}
+	parts := []string{prefix}
 	if event.DeviceMAC != "" {
 		parts = append(parts, event.DeviceMAC)
+	}
+	if event.Detail != "" && event.EventType == "new_device" {
+		parts = append(parts, "("+event.Detail+")")
 	}
 	if event.DeviceIP != "" {
 		parts = append(parts, "at "+event.DeviceIP)
 	}
-	if event.Hostname != "" {
+	if event.Hostname != "" && event.EventType != "new_device" {
 		parts = append(parts, "("+event.Hostname+")")
 	}
-	if event.Detail != "" {
+	if event.Detail != "" && event.EventType != "new_device" {
 		parts = append(parts, "- "+event.Detail)
 	}
 	return strings.Join(parts, " ")

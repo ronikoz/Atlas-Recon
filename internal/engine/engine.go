@@ -79,6 +79,9 @@ type Request struct {
 	EventType     string        `json:"event_type"`
 	DNSSEC        bool          `json:"dnssec"`
 	GeoIP         bool          `json:"geoip"`
+	URL           string        `json:"url"`
+	APIKey        string        `json:"api_key"`
+	DryRun        bool          `json:"dry_run"`
 	Concurrency   int           `json:"-"`
 	Config        config.Config `json:"-"`
 }
@@ -114,6 +117,7 @@ func Commands() []Info {
 		{Name: "lan devices", Group: "LAN", Description: "Persistent device inventory", ArgsHint: "--status online", Fields: []string{"status", "limit"}},
 		{Name: "lan events", Group: "LAN", Description: "LAN event log", ArgsHint: "--limit 50 --since 24h", Fields: []string{"limit", "since", "event_type"}},
 		{Name: "lan monitor", Group: "LAN", Description: "Continuous LAN monitor with alerts", NeedsTarget: false, Hint: "192.168.1.0/24", ArgsHint: "--local --interval 60", Fields: []string{"target", "cidr", "ports", "local", "interval_sec", "webhook_url"}},
+		{Name: "lan import", Group: "LAN", Description: "Import devices from NetAlertX", ArgsHint: "--source netalertx --url http://localhost:20211", Fields: []string{"source", "url", "api_key", "dry_run"}},
 		{Name: "oui update", Group: "Utility", Description: "Update OUI vendor database", Fields: []string{"path"}},
 	}
 }
@@ -189,6 +193,12 @@ func ApplyArgs(req *Request, args []string) {
 			req.Since = flagValue(arg, value, &i)
 		case arg == "--type" || strings.HasPrefix(arg, "--type="):
 			req.EventType = flagValue(arg, value, &i)
+		case arg == "--url" || strings.HasPrefix(arg, "--url="):
+			req.URL = flagValue(arg, value, &i)
+		case arg == "--api-key" || strings.HasPrefix(arg, "--api-key="):
+			req.APIKey = flagValue(arg, value, &i)
+		case arg == "--dry-run":
+			req.DryRun = true
 		case arg == "--dnssec":
 			req.DNSSEC = true
 		case arg == "--geoip":
@@ -285,6 +295,8 @@ func Execute(ctx context.Context, req Request, progress func(string)) (Result, e
 		result, err = runEvents(req)
 	case "lan monitor":
 		result, err = runMonitor(cctx, req, progress)
+	case "lan import":
+		result, err = runImport(cctx, req, progress)
 	case "oui update":
 		result, err = runOUIUpdate(cctx, req, progress)
 	default:
@@ -413,12 +425,17 @@ func runSuite(ctx context.Context, req Request) (Result, error) {
 	if req.Category == "list" || req.Target == "list" {
 		return Result{Text: suite.ListText(), Data: suite.Sources()}, nil
 	}
+	cfgMap := map[string]string{}
+	if req.Config.Integrations.NetAlertX.URL != "" {
+		cfgMap["netalertx"] = req.Config.Integrations.NetAlertX.URL
+	}
 	out, err := suite.Run(ctx, req.Category, req.Source, suite.Input{
 		Target:  req.Target,
 		Path:    req.Path,
 		Repo:    req.Repo,
 		Timeout: req.Timeout,
 		Limit:   req.Limit,
+		Config:  cfgMap,
 	})
 	return Result{Text: suite.Format(out), Data: out}, err
 }

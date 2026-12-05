@@ -24,6 +24,7 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/ipgeo"
 	"github.com/ronikoz/atlas-recon/internal/mailsec"
 	"github.com/ronikoz/atlas-recon/internal/monitor"
+	"github.com/ronikoz/atlas-recon/internal/netalertx"
 	"github.com/ronikoz/atlas-recon/internal/oui"
 	"github.com/ronikoz/atlas-recon/internal/runner"
 	"github.com/ronikoz/atlas-recon/internal/scanner"
@@ -411,7 +412,7 @@ func lanCmd() *cobra.Command {
 		Use:   "lan",
 		Short: "Authorized LAN discovery, crawl, and mapping",
 	}
-	cmd.AddCommand(lanDiscoverCmd(), lanCrawlCmd(), lanMapCmd(), lanDevicesCmd(), lanEventsCmd(), lanMonitorCmd())
+	cmd.AddCommand(lanDiscoverCmd(), lanCrawlCmd(), lanMapCmd(), lanDevicesCmd(), lanEventsCmd(), lanMonitorCmd(), lanImportCmd())
 	return cmd
 }
 
@@ -514,15 +515,41 @@ func lanMapCmd() *cobra.Command {
 func lanDevicesCmd() *cobra.Command {
 	var status string
 	var limit int
+	var source string
+	var url string
+	var apiKey string
 	cmd := &cobra.Command{
 		Use:   "devices",
 		Short: "List persistent LAN device inventory",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runLanDevices(status, limit)
+			return runLanDevices(status, limit, source, url, apiKey)
 		},
 	}
 	cmd.Flags().StringVar(&status, "status", "all", "filter by status: online, offline, idle, or all")
 	cmd.Flags().IntVar(&limit, "limit", 0, "maximum devices to list (0 = all)")
+	cmd.Flags().StringVar(&source, "source", "", "live source: netalertx (default: local store)")
+	cmd.Flags().StringVar(&url, "url", "", "NetAlertX base URL (when --source netalertx)")
+	cmd.Flags().StringVar(&apiKey, "api-key", "", "NetAlertX API key")
+	return cmd
+}
+
+func lanImportCmd() *cobra.Command {
+	var source string
+	var url string
+	var apiKey string
+	var dryRun bool
+	cmd := &cobra.Command{
+		Use:   "import",
+		Short: "Import device inventory from an external source",
+		Long:  `Fetch devices from a user-hosted NetAlertX instance and merge into the local inventory.`,
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runLanImport(source, url, apiKey, dryRun)
+		},
+	}
+	cmd.Flags().StringVar(&source, "source", "netalertx", "import source (currently: netalertx)")
+	cmd.Flags().StringVar(&url, "url", "", "NetAlertX base URL (default from config)")
+	cmd.Flags().StringVar(&apiKey, "api-key", "", "NetAlertX API key (default from config)")
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "print devices that would be imported without writing")
 	return cmd
 }
 
@@ -1202,15 +1229,33 @@ func graphHostFromResult(cidr string, host crawl.HostResult, services []crawl.Se
 	return node
 }
 
-func runLanDevices(status string, limit int) error {
-	store, err := graph.Open(graph.DefaultDBPath())
-	if err != nil {
-		return err
-	}
-	defer store.Close()
-	devices, err := store.ListDevices()
-	if err != nil {
-		return err
+func runLanDevices(status string, limit int, source, url, apiKey string) error {
+	var devices []graph.DeviceRecord
+	var err error
+	if strings.EqualFold(strings.TrimSpace(source), "netalertx") {
+		if url == "" {
+			url = cfg.Integrations.NetAlertX.URL
+		}
+		if apiKey == "" {
+			apiKey = cfg.Integrations.NetAlertX.APIKey
+		}
+		if url == "" {
+			return fmt.Errorf("netalertx URL required (--url or integrations.netalertx.url)")
+		}
+		devices, err = netalertx.FetchDevices(context.Background(), url, apiKey)
+		if err != nil {
+			return err
+		}
+	} else {
+		store, openErr := graph.Open(graph.DefaultDBPath())
+		if openErr != nil {
+			return openErr
+		}
+		defer store.Close()
+		devices, err = store.ListDevices()
+		if err != nil {
+			return err
+		}
 	}
 	status = strings.ToLower(strings.TrimSpace(status))
 	if status == "" {
@@ -1237,6 +1282,60 @@ func runLanDevices(status string, limit int) error {
 			d.MAC, d.IP, d.Hostname, d.Vendor, d.DeviceType, d.Status, d.LastSeen.Format(time.RFC3339))
 	}
 	fmt.Printf("%d devices\n", len(filtered))
+	return nil
+}
+
+func runLanImport(source, url, apiKey string, dryRun bool) error {
+	source = strings.ToLower(strings.TrimSpace(source))
+	if source == "" {
+		source = "netalertx"
+	}
+	if source != "netalertx" {
+		return fmt.Errorf("unsupported import source %q (supported: netalertx)", source)
+	}
+	if url == "" {
+		url = cfg.Integrations.NetAlertX.URL
+	}
+	if apiKey == "" {
+		apiKey = cfg.Integrations.NetAlertX.APIKey
+	}
+	if url == "" {
+		return fmt.Errorf("netalertx URL required (--url or integrations.netalertx.url)")
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 60*time.Second)
+	defer cancel()
+	devices, err := netalertx.FetchDevices(ctx, url, apiKey)
+	if err != nil {
+		return err
+	}
+	if dryRun {
+		if cfg.Output.JSON {
+			enc := json.NewEncoder(os.Stdout)
+			enc.SetIndent("", "  ")
+			return enc.Encode(map[string]any{"dry_run": true, "devices": devices})
+		}
+		fmt.Printf("Dry-run: would import %d devices from NetAlertX\n", len(devices))
+		for _, d := range devices {
+			fmt.Printf("  %s %s %s %s\n", d.MAC, d.IP, d.CustomName, d.Vendor)
+		}
+		return nil
+	}
+	store, err := graph.Open(graph.DefaultDBPath())
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	for _, d := range devices {
+		if err := store.UpsertDevice(d); err != nil {
+			return err
+		}
+	}
+	if cfg.Output.JSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(map[string]any{"imported": len(devices), "devices": devices})
+	}
+	fmt.Printf("Imported %d devices from NetAlertX\n", len(devices))
 	return nil
 }
 
@@ -1306,13 +1405,15 @@ func runLanMonitor(cidrStr string, useLocal bool, portSpec string, intervalSec i
 	defer stop()
 	fmt.Fprintf(os.Stderr, "LAN monitor started (interval=%s). Ctrl+C to stop.\n", interval)
 	return monitor.Run(ctx, store, monitor.Options{
-		CIDRs:       cidrs,
-		Ports:       ports,
-		Interval:    interval,
-		Concurrency: cfg.Concurrency,
-		Timeout:     5 * time.Second,
-		WebhookURL:  webhook,
-		IPv6:        ipv6,
+		CIDRs:         cidrs,
+		Ports:         ports,
+		Interval:      interval,
+		Concurrency:   cfg.Concurrency,
+		Timeout:       5 * time.Second,
+		WebhookURL:    webhook,
+		WebhookFormat: cfg.Monitor.WebhookFormat,
+		WebhookSecret: cfg.Monitor.WebhookSecret,
+		IPv6:          ipv6,
 		AlertOn: monitor.AlertConfig{
 			NewDevice:     cfg.Monitor.AlertOn.NewDevice,
 			DeviceOffline: cfg.Monitor.AlertOn.DeviceOffline,

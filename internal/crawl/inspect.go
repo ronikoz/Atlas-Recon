@@ -1,15 +1,15 @@
 package crawl
 
 import (
-	"crypto/sha256"
 	"crypto/tls"
-	"crypto/x509"
 	"encoding/json"
 	"fmt"
 	"io"
 	"net/http"
 	"strings"
 	"time"
+
+	"github.com/ronikoz/atlas-recon/internal/web"
 )
 
 // InspectOptions configures an HTTP(S) service probe.
@@ -117,30 +117,26 @@ func tryScheme(host string, port int, scheme string, opts InspectOptions) *Servi
 		svc.Title = extractHTMLTitle(string(bodyBytes))
 	}
 
-	// Extract TLS info.
+	// Extract TLS info via shared chain walker (leaf for ServiceTLSInfo compat).
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
-		svc.TLS = extractTLSInfo(resp.TLS.PeerCertificates[0])
+		chain := web.ExtractChain(resp.TLS)
+		leaf := chain.Leaf
+		dnsNames := leaf.SubjectAltNames
+		if dnsNames == nil {
+			dnsNames = []string{}
+		}
+		svc.TLS = &ServiceTLSInfo{
+			Subject:           leaf.Subject,
+			Issuer:            leaf.Issuer,
+			DNSNames:          dnsNames,
+			NotBefore:         leaf.NotBefore,
+			NotAfter:          leaf.NotAfter,
+			FingerprintSHA256: leaf.FingerprintSHA256,
+			SelfSigned:        leaf.SelfSigned,
+		}
 	}
 
 	return svc
-}
-
-func extractTLSInfo(cert *x509.Certificate) *ServiceTLSInfo {
-	fp := sha256.Sum256(cert.Raw)
-	info := &ServiceTLSInfo{
-		Subject:           cert.Subject.CommonName,
-		Issuer:            cert.Issuer.CommonName,
-		DNSNames:          cert.DNSNames,
-		NotBefore:         cert.NotBefore,
-		NotAfter:          cert.NotAfter,
-		FingerprintSHA256: fmt.Sprintf("%x", fp),
-		SelfSigned:        cert.Issuer.CommonName == cert.Subject.CommonName,
-	}
-	// Ensure DNSNames is never nil in JSON output.
-	if info.DNSNames == nil {
-		info.DNSNames = []string{}
-	}
-	return info
 }
 
 // extractHTMLTitle finds the content between <title> and </title> tags (case-insensitive).

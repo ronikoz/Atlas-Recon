@@ -9,6 +9,7 @@ import (
 	"io"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"sync/atomic"
 	"testing"
 	"time"
@@ -55,17 +56,40 @@ func TestWebhookSendEmpty(t *testing.T) {
 
 func TestWebhookSlackFormat(t *testing.T) {
 	var body string
+	var title string
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		title = r.Header.Get("Title")
 		b, _ := io.ReadAll(r.Body)
 		body = string(b)
 		w.WriteHeader(http.StatusOK)
 	}))
 	defer srv.Close()
+	// Plan names this Slack but covers ntfy plain-text body delivery.
 	if err := SendWith(context.Background(), Options{URL: srv.URL, Format: "ntfy"}, sampleEvent()); err != nil {
 		t.Fatal(err)
 	}
 	if body == "" || body[0] == '{' {
 		t.Fatalf("expected plain text body, got %q", body)
+	}
+	if title != "new_device" {
+		t.Fatalf("title=%q", title)
+	}
+
+	srv2 := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		b, _ := io.ReadAll(r.Body)
+		body = string(b)
+		w.WriteHeader(http.StatusOK)
+	}))
+	defer srv2.Close()
+	if err := SendWith(context.Background(), Options{URL: srv2.URL, Format: "slack"}, sampleEvent()); err != nil {
+		t.Fatal(err)
+	}
+	var payload map[string]string
+	if err := json.Unmarshal([]byte(body), &payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["text"] == "" || !strings.Contains(payload["text"], "New device") {
+		t.Fatalf("slack payload=%v", payload)
 	}
 }
 

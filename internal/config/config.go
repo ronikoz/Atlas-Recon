@@ -37,6 +37,8 @@ type MonitorConfig struct {
 	CIDR            string `yaml:"cidr"`
 	Ports           string `yaml:"ports"`
 	WebhookURL      string `yaml:"webhook_url"`
+	WebhookFormat   string `yaml:"webhook_format"` // json, slack, ntfy
+	WebhookSecret   string `yaml:"webhook_secret"` // HMAC-SHA256 for X-Hub-Signature-256
 	AlertOn         struct {
 		NewDevice     bool `yaml:"new_device"`
 		DeviceOffline bool `yaml:"device_offline"`

@@ -3,12 +3,22 @@ package suite
 import (
 	"strings"
 	"testing"
+	"time"
 )
 
 func TestListAndAssign(t *testing.T) {
 	text := ListText()
 	if !strings.Contains(text, "domain_dns: amass, subfinder") {
 		t.Fatal(text)
+	}
+	if !strings.Contains(text, "lan_discover:") {
+		t.Fatalf("missing lan_discover category: %s", text)
+	}
+	if !strings.Contains(text, "arp-scan") || !strings.Contains(text, "nbtscan") || !strings.Contains(text, "nmap-ping") || !strings.Contains(text, "avahi-browse") {
+		t.Fatalf("missing lan_discover tools: %s", text)
+	}
+	if !strings.Contains(text, "lan_monitor: netalertx") {
+		t.Fatalf("missing lan_monitor: %s", text)
 	}
 	in := Input{Target: "example.com"}
 	assign(&in)
@@ -19,6 +29,42 @@ func TestListAndAssign(t *testing.T) {
 	assign(&user)
 	if user.Username != "alice" {
 		t.Fatalf("%+v", user)
+	}
+}
+
+func TestAvahiBrowseBuildsNoTarget(t *testing.T) {
+	for _, item := range catalog {
+		if item.source.Name != "avahi-browse" {
+			continue
+		}
+		got := item.build(Input{})
+		if len(got) < 2 || got[0] != "avahi-browse" {
+			t.Fatalf("%v", got)
+		}
+		return
+	}
+	t.Fatal("avahi-browse not in catalog")
+}
+
+func TestNetAlertXSkippedWhenNoURL(t *testing.T) {
+	var item tool
+	found := false
+	for _, entry := range catalog {
+		if entry.source.Name == "netalertx" {
+			item = entry
+			found = true
+			break
+		}
+	}
+	if !found {
+		t.Fatal("netalertx not in catalog")
+	}
+	res := runOne(t.Context(), item, Input{Timeout: time.Second})
+	if res.Status != "skipped" {
+		t.Fatalf("%+v", res)
+	}
+	if !strings.Contains(res.Error, "not configured") {
+		t.Fatalf("%+v", res)
 	}
 }
 

@@ -59,6 +59,9 @@ type Input struct {
 	Filetypes string
 	Limit     int
 	Timeout   time.Duration
+	// Config carries optional integration URLs keyed by source name
+	// (e.g. "netalertx" → "http://localhost:20211").
+	Config map[string]string
 }
 
 var catalog = []tool{
@@ -134,6 +137,32 @@ var catalog = []tool{
 	}},
 	{source: Source{"awesome-osint", "search", "http"}, url: "https://raw.githubusercontent.com/jivoi/awesome-osint/master/README.md"},
 	{source: Source{"osint-stuff", "search", "http"}, url: "https://raw.githubusercontent.com/cipher387/osint_stuff_tool_collection/main/README.md"},
+	{source: Source{"arp-scan", "lan_discover", "cli"}, build: func(in Input) []string {
+		// arp-scan requires root/sudo. Caller is responsible for privilege.
+		target := first(in.Target, in.Domain)
+		if target == "" {
+			return []string{"arp-scan", "--localnet"}
+		}
+		return []string{"arp-scan", target}
+	}},
+	{source: Source{"nbtscan", "lan_discover", "cli"}, build: func(in Input) []string {
+		target := first(in.Target, in.Domain)
+		if target == "" {
+			return nil
+		}
+		return []string{"nbtscan", "-r", target}
+	}},
+	{source: Source{"nmap-ping", "lan_discover", "cli"}, build: func(in Input) []string {
+		target := first(in.Target, in.Domain)
+		if target == "" {
+			return nil
+		}
+		return []string{"nmap", "-sn", target}
+	}},
+	{source: Source{"avahi-browse", "lan_discover", "cli"}, build: func(in Input) []string {
+		return []string{"avahi-browse", "--all", "--resolve", "--terminate"}
+	}},
+	{source: Source{"netalertx", "lan_monitor", "http"}, url: ""}, // URL from Input.Config["netalertx"]
 }
 
 // Categories lists suite categories in stable order.
@@ -240,7 +269,16 @@ func assign(in *Input) {
 func runOne(ctx context.Context, item tool, in Input) RunResult {
 	res := RunResult{Source: item.source.Name, Category: item.source.Category, Status: "failed"}
 	if item.source.Kind == "http" {
-		text, err := fetchText(ctx, item.url, in.Timeout)
+		url := item.url
+		if url == "" && in.Config != nil {
+			url = in.Config[item.source.Name]
+		}
+		if strings.TrimSpace(url) == "" {
+			res.Status = "skipped"
+			res.Error = item.source.Name + " URL not configured (set integrations." + item.source.Name + ".url)"
+			return res
+		}
+		text, err := fetchText(ctx, url, in.Timeout)
 		if err != nil {
 			res.Error = err.Error()
 			return res

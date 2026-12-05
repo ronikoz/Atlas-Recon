@@ -47,6 +47,7 @@ func TestCommandsAndPhoneRun(t *testing.T) {
 		`id="job-list"`, `id="new-job"`, `id="palette"`, `id="palette-search"`,
 		`id="settings-modal"`, `id="open-settings"`, `id="settings-body"`,
 		`id="status-bar"`, `id="theme-toggle"`, `id="lan-workflow"`,
+		`id="tab-map-events"`,
 		"function escapeHtml", "function safeHref",
 	} {
 		if !strings.Contains(pageText, marker) {
@@ -610,7 +611,14 @@ func TestAPIKeysNotWrittenToDisk(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if strings.Contains(string(raw), "secret") {
+	var written config.Config
+	if err := yaml.Unmarshal(raw, &written); err != nil {
+		t.Fatal(err)
+	}
+	if written.APIKeys != nil && written.APIKeys["nasa"] == "secret" {
+		t.Fatalf("api key written to disk: %s", raw)
+	}
+	if strings.Contains(string(raw), "nasa: secret") || strings.Contains(string(raw), "nasa: \"secret\"") {
 		t.Fatalf("api key written to disk: %s", raw)
 	}
 }
@@ -687,6 +695,96 @@ func TestLiveConfigGetClonesAPIKeys(t *testing.T) {
 }
 
 func strPtr(s string) *string { return &s }
+
+func TestLanDevicesEndpoint(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lan-graph.db")
+	t.Setenv("CT_GRAPH_DB", dbPath)
+	store, err := graph.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.UpsertDevice(graph.DeviceRecord{
+		MAC: "aa:bb:cc:dd:ee:ff", IP: "192.168.1.50", Hostname: "laptop", Status: "online",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	srv := newPlainServer(t)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/lan/devices")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	var devices []graph.DeviceRecord
+	if err := json.NewDecoder(resp.Body).Decode(&devices); err != nil {
+		t.Fatal(err)
+	}
+	if len(devices) != 1 || devices[0].MAC != "aa:bb:cc:dd:ee:ff" {
+		t.Fatalf("%+v", devices)
+	}
+}
+
+func TestLanEventsEndpoint(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lan-graph.db")
+	t.Setenv("CT_GRAPH_DB", dbPath)
+	store, err := graph.Open(dbPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := store.LogEvent(graph.EventRecord{
+		EventType: "new_device", DeviceMAC: "aa:bb:cc:dd:ee:ff", DeviceIP: "192.168.1.50",
+	}); err != nil {
+		t.Fatal(err)
+	}
+	store.Close()
+
+	srv := newPlainServer(t)
+	defer srv.Close()
+	resp, err := http.Get(srv.URL + "/api/lan/events?limit=10")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	var events []graph.EventRecord
+	if err := json.NewDecoder(resp.Body).Decode(&events); err != nil {
+		t.Fatal(err)
+	}
+	if len(events) != 1 || events[0].EventType != "new_device" {
+		t.Fatalf("%+v", events)
+	}
+}
+
+func TestGUINewRendererElements(t *testing.T) {
+	srv := newPlainServer(t)
+	defer srv.Close()
+	page, err := http.Get(srv.URL + "/")
+	if err != nil {
+		t.Fatal(err)
+	}
+	html, _ := io.ReadAll(page.Body)
+	page.Body.Close()
+	pageText := string(html)
+	for _, marker := range []string{
+		`id="tab-map-events"`,
+		`security-headers-section`,
+		`technologies-section`,
+		`data-step="devices"`,
+		"mailsec(data)",
+		"ipgeo(data)",
+	} {
+		if !strings.Contains(pageText, marker) {
+			t.Fatalf("page missing %s", marker)
+		}
+	}
+}
 
 func TestMapEndpointReturnsScanField(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "lan-graph.db")

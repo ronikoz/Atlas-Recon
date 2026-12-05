@@ -69,6 +69,7 @@ func TestCommandFieldsMatchTheForm(t *testing.T) {
 		"radius": true, "title": true, "enrich_dns": true, "category": true,
 		"source": true, "path": true, "repo": true, "nasa_key": true, "allow_external": true,
 		"status": true, "since": true, "event_type": true, "interval_sec": true, "webhook_url": true,
+		"url": true, "api_key": true, "dry_run": true,
 	}
 	seen := map[string]bool{}
 	for _, cmd := range Commands() {

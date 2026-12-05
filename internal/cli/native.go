@@ -153,11 +153,16 @@ func runSuite(target, category, source, path, repo string, list bool) error {
 	started := time.Now()
 	ctx, cancel := commandContext()
 	defer cancel()
+	cfgMap := map[string]string{}
+	if cfg.Integrations.NetAlertX.URL != "" {
+		cfgMap["netalertx"] = cfg.Integrations.NetAlertX.URL
+	}
 	out, err := suite.Run(ctx, category, source, suite.Input{
 		Target:  target,
 		Path:    path,
 		Repo:    repo,
 		Timeout: commandTimeout(),
+		Config:  cfgMap,
 	})
 	return emitPayload("osint", "osint_suite", []string{target, category, source}, out, suite.Format(out), started, err)
 }

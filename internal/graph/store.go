@@ -406,13 +406,13 @@ func (s *Store) UpsertDevice(d DeviceRecord) error {
 		)
 		return err
 	}
-	// Preserve custom fields and first_seen.
+	// Preserve custom fields once set; only fill when existing is empty.
 	customName := existing.CustomName
 	customGroup := existing.CustomGroup
-	if d.CustomName != "" {
+	if customName == "" {
 		customName = d.CustomName
 	}
-	if d.CustomGroup != "" {
+	if customGroup == "" {
 		customGroup = d.CustomGroup
 	}
 	_, err = s.db.ExecContext(ctx,

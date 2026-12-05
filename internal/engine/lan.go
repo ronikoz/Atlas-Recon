@@ -16,6 +16,7 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/graph"
 	"github.com/ronikoz/atlas-recon/internal/httpclient"
 	"github.com/ronikoz/atlas-recon/internal/monitor"
+	"github.com/ronikoz/atlas-recon/internal/netalertx"
 	"github.com/ronikoz/atlas-recon/internal/oui"
 	"github.com/ronikoz/atlas-recon/internal/scanner"
 )
@@ -158,14 +159,28 @@ func runMap(req Request) (Result, error) {
 }
 
 func runDevices(req Request) (Result, error) {
-	store, err := graph.Open(graph.DefaultDBPath())
-	if err != nil {
-		return Result{}, err
-	}
-	defer store.Close()
-	devices, err := store.ListDevices()
-	if err != nil {
-		return Result{}, err
+	var devices []graph.DeviceRecord
+	var err error
+	if strings.EqualFold(strings.TrimSpace(req.Source), "netalertx") {
+		url := firstNonEmpty(req.URL, req.Config.Integrations.NetAlertX.URL)
+		key := firstNonEmpty(req.APIKey, req.Config.Integrations.NetAlertX.APIKey)
+		if url == "" {
+			return Result{}, fmt.Errorf("netalertx URL required (--url or integrations.netalertx.url)")
+		}
+		devices, err = netalertx.FetchDevices(context.Background(), url, key)
+		if err != nil {
+			return Result{}, err
+		}
+	} else {
+		store, openErr := graph.Open(graph.DefaultDBPath())
+		if openErr != nil {
+			return Result{}, openErr
+		}
+		defer store.Close()
+		devices, err = store.ListDevices()
+		if err != nil {
+			return Result{}, err
+		}
 	}
 	status := strings.ToLower(strings.TrimSpace(req.StatusFilter))
 	if status == "" {
@@ -190,6 +205,49 @@ func runDevices(req Request) (Result, error) {
 	}
 	fmt.Fprintf(&b, "%d devices\n", len(filtered))
 	return Result{Text: b.String(), Data: filtered}, nil
+}
+
+func runImport(ctx context.Context, req Request, progress func(string)) (Result, error) {
+	source := strings.ToLower(strings.TrimSpace(req.Source))
+	if source == "" {
+		source = "netalertx"
+	}
+	if source != "netalertx" {
+		return Result{}, fmt.Errorf("unsupported import source %q (supported: netalertx)", req.Source)
+	}
+	url := firstNonEmpty(req.URL, req.Config.Integrations.NetAlertX.URL)
+	key := firstNonEmpty(req.APIKey, req.Config.Integrations.NetAlertX.APIKey)
+	if url == "" {
+		return Result{}, fmt.Errorf("netalertx URL required (--url or integrations.netalertx.url)")
+	}
+	progress("Fetching devices from NetAlertX...")
+	devices, err := netalertx.FetchDevices(ctx, url, key)
+	if err != nil {
+		return Result{}, err
+	}
+	if req.DryRun {
+		var b strings.Builder
+		fmt.Fprintf(&b, "Dry-run: would import %d devices from NetAlertX\n", len(devices))
+		for _, d := range devices {
+			fmt.Fprintf(&b, "  %s %s %s %s\n", d.MAC, d.IP, d.CustomName, d.Vendor)
+		}
+		return Result{Text: b.String(), Data: devices}, nil
+	}
+	store, err := graph.Open(graph.DefaultDBPath())
+	if err != nil {
+		return Result{}, err
+	}
+	defer store.Close()
+	imported := 0
+	for _, d := range devices {
+		if err := store.UpsertDevice(d); err != nil {
+			return Result{}, err
+		}
+		imported++
+	}
+	msg := fmt.Sprintf("Imported %d devices from NetAlertX\n", imported)
+	progress(strings.TrimSpace(msg))
+	return Result{Text: msg, Data: map[string]any{"imported": imported, "devices": devices}}, nil
 }
 
 func runEvents(req Request) (Result, error) {
@@ -259,15 +317,17 @@ func runMonitor(ctx context.Context, req Request, progress func(string)) (Result
 		alert = monitor.AlertConfig{NewDevice: true, DeviceOffline: true, NewPort: true, DuplicateMAC: true}
 	}
 	err = monitor.Run(ctx, store, monitor.Options{
-		CIDRs:       cidrs,
-		Ports:       ports,
-		Interval:    interval,
-		Concurrency: req.Concurrency,
-		Timeout:     durationOr(req.Timeout, 5*time.Second),
-		WebhookURL:  webhookURL,
-		IPv6:        ipv6,
-		AlertOn:     alert,
-		Progress:    progress,
+		CIDRs:         cidrs,
+		Ports:         ports,
+		Interval:      interval,
+		Concurrency:   req.Concurrency,
+		Timeout:       durationOr(req.Timeout, 5*time.Second),
+		WebhookURL:    webhookURL,
+		WebhookFormat: req.Config.Monitor.WebhookFormat,
+		WebhookSecret: req.Config.Monitor.WebhookSecret,
+		IPv6:          ipv6,
+		AlertOn:       alert,
+		Progress:      progress,
 	})
 	if err != nil && err != context.Canceled && err != context.DeadlineExceeded {
 		return Result{}, err
