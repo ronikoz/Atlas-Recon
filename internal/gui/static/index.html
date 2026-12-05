@@ -324,11 +324,17 @@
     const specs = {
       target: { label: "Targets", key: "target", area: true, hint: "One target per line" },
       ports: { label: "Ports", key: "ports", placeholder: "22,80,443" },
-      types: { label: "DNS types", key: "types", placeholder: "A,AAAA,MX,NS,TXT,CNAME,PTR" },
+      types: { label: "DNS types", key: "types", placeholder: "A,AAAA,MX,NS,TXT,CNAME,SOA,PTR" },
       limit: { label: "Limit", key: "limit", number: true, placeholder: "10" },
       timeout: { label: "Timeout seconds", key: "timeout_sec", number: true, placeholder: "30" },
       engine: { label: "Scan engine", key: "engine", select: [["", "TCP connect"], ["nmap", "nmap, if installed"]] },
       insecure: { label: "Allow invalid TLS certificates", key: "insecure", check: true },
+      dnssec: { label: "Validate DNSSEC", key: "dnssec", check: true },
+      geoip: { label: "Geolocate A/AAAA (ip-api)", key: "geoip", check: true },
+      asn: { label: "ASN / BGP prefix (Team Cymru)", key: "asn", check: true },
+      blocklist: { label: "Blocklist check (Spamhaus/SURBL/SORBS)", key: "blocklist", check: true },
+      site: { label: "Fetch robots.txt + sitemap", key: "site", check: true },
+      ipv6: { label: "IPv6 passive monitoring", key: "ipv6", check: true, defaultChecked: true },
       cidr: { label: "CIDR", key: "cidr", placeholder: "192.168.1.0/24" },
       local: { label: "Use local network interfaces", key: "local", check: true },
       depth: { label: "Crawl depth", key: "depth", number: true, placeholder: "1" },
@@ -425,7 +431,7 @@
         const input = document.createElement("input");
         input.type = "checkbox";
         input.dataset.field = spec.key;
-        input.checked = values[spec.key] === true;
+        input.checked = values[spec.key] !== undefined ? values[spec.key] === true : !!spec.defaultChecked;
         label.append(input, document.createTextNode(spec.label));
         fields.appendChild(label);
         return;
@@ -621,6 +627,8 @@
       if (lsTimeout && !body.timeout_sec) body.timeout_sec = Number(lsTimeout);
       const nasaKey = localStorage.getItem("setting_nasa_key");
       if (nasaKey && body.command === "geo" && !body.nasa_key) body.nasa_key = nasaKey;
+      const naxKey = localStorage.getItem("setting_netalertx_key");
+      if (naxKey && body.command === "lan import" && !body.api_key) body.api_key = naxKey;
       return body;
     }
 
@@ -769,6 +777,30 @@
           const geo = g ? `${g.as || ""} ${g.country_code || ""}`.trim() : "";
           return [dnsTypeBadge(r.type), r.name || "", r.value || "", String(r.ttl ?? ""), geo];
         })));
+        if (data.asn && data.asn.length) {
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:12px 0 6px;font-size:14px";
+          h.textContent = "ASN / BGP";
+          el.appendChild(h);
+          el.appendChild(makeTable(["IP", "ASN", "Prefix", "CC"], data.asn.map(a => [
+            a.ip || "", a.asn || a.error || "", a.bgp_prefix || "", a.country || ""
+          ])));
+        }
+        if (data.blocklist && data.blocklist.length) {
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:12px 0 6px;font-size:14px";
+          h.textContent = "Reputation";
+          el.appendChild(h);
+          for (const bl of data.blocklist) {
+            const row = document.createElement("p");
+            row.appendChild(badge(bl.listed ? "LISTED" : "clean", bl.listed ? "badge-red" : "badge-green"));
+            row.append(document.createTextNode(" " + (bl.ip || "")));
+            el.appendChild(row);
+            el.appendChild(makeTable(["List", "Listed", "Detail"], (bl.lists || []).map(l => [
+              l.name || "", l.listed ? "yes" : "no", l.detail || ""
+            ])));
+          }
+        }
         return el;
       },
       web(data) {
@@ -849,6 +881,41 @@
             techSec.appendChild(row);
           }
           el.appendChild(techSec);
+        }
+        if (data.social && (data.social.og_title || data.social.twitter_card)) {
+          const h = document.createElement("h3");
+          h.style.cssText = "margin:12px 0 6px;font-size:14px";
+          h.textContent = "Social tags";
+          el.appendChild(h);
+          el.appendChild(makeTable(["Tag", "Value"], [
+            ["og:title", data.social.og_title || ""],
+            ["og:description", data.social.og_description || ""],
+            ["og:image", data.social.og_image || ""],
+            ["twitter:card", data.social.twitter_card || ""]
+          ].filter(r => r[1])));
+        }
+        if (data.robots || data.sitemap) {
+          const details = document.createElement("details");
+          details.style.marginTop = "12px";
+          const summary = document.createElement("summary");
+          summary.textContent = "Site structure";
+          details.appendChild(summary);
+          if (data.robots) {
+            const p = document.createElement("p");
+            p.className = "muted";
+            if (!data.robots.present) p.textContent = "robots.txt: absent";
+            else p.textContent = `robots.txt: ${data.robots.crawlable ? "crawlable" : "blocked"} · ${data.robots.disallow_count || 0} disallow · ${(data.robots.sitemap_urls || []).length} sitemap refs`;
+            details.appendChild(p);
+          }
+          if (data.sitemap) {
+            const p = document.createElement("p");
+            p.className = "muted";
+            p.textContent = data.sitemap.error && !data.sitemap.url_count
+              ? `sitemap: ${data.sitemap.error}`
+              : `sitemap: ${data.sitemap.url_count || 0} entries · ${data.sitemap.is_index ? "index" : "urlset"} · ${data.sitemap.url || ""}`;
+            details.appendChild(p);
+          }
+          el.appendChild(details);
         }
         return el;
       },
@@ -1347,9 +1414,9 @@
           saveHistory(job);
           showToast(job.command + (job.status === "ok" ? " finished" : job.status === "cancelled" ? " cancelled" : " failed"), job.status === "ok" ? "ok" : "bad");
           document.querySelector("#sb-last-run").textContent = "Last run: " + new Date().toLocaleTimeString();
-          if (job.command === "lan discover" || job.command === "lan crawl") {
+          if (job.command === "lan devices" || job.command === "lan discover" || job.command === "lan crawl") {
             updateLanStepper(job);
-            await loadMap();
+            if (job.command !== "lan devices") await loadMap();
           }
           refreshRecordCount();
         } catch (err) {
@@ -1364,8 +1431,13 @@
     };
 
     function updateLanStepper(job) {
+      const devices = document.querySelector('.step[data-step="devices"]');
       const discover = document.querySelector('.step[data-step="discover"]');
       const crawl = document.querySelector('.step[data-step="crawl"]');
+      if (job.command === "lan devices" && job.status === "ok" && devices) {
+        devices.classList.add("done");
+        devices.classList.remove("running");
+      }
       if (job.command === "lan discover" && job.status === "ok") {
         discover.classList.add("done");
         discover.classList.remove("running");
@@ -1910,6 +1982,7 @@
           opensky: document.querySelector("#set-opensky").value
         },
         netalertx_url: document.querySelector("#set-netalertx-url").value,
+        netalertx_api_key: document.querySelector("#set-netalertx-key").value,
         webhook_url: document.querySelector("#set-webhook-url").value,
         monitor_interval_sec: Number(document.querySelector("#set-monitor-interval").value),
         alert_new_device: document.querySelector("#set-alert-new-device").checked,

@@ -623,6 +623,88 @@ func TestAPIKeysNotWrittenToDisk(t *testing.T) {
 	}
 }
 
+func TestNetAlertXAPIKeyReachesLiveConfig(t *testing.T) {
+	path := writeTempConfig(t, "concurrency: 4\ntimeouts:\n  command_seconds: 120\n")
+	cfg := config.Default()
+	srv := httptest.NewServer(HandlerWithOptions(cfg, Options{ConfigPath: path}))
+	defer srv.Close()
+	resp, err := http.Post(srv.URL+"/api/settings", "application/json",
+		strings.NewReader(`{"netalertx_url":"http://127.0.0.1:20211","netalertx_api_key":"gui-secret"}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+	got, err := http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Body.Close()
+	var payload map[string]any
+	if err := json.NewDecoder(got.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["netalertx_url"] != "http://127.0.0.1:20211" {
+		t.Fatalf("%#v", payload)
+	}
+	if payload["netalertx_api_key_set"] != true {
+		t.Fatalf("expected key set flag: %#v", payload)
+	}
+	if _, ok := payload["netalertx_api_key"]; ok {
+		t.Fatal("api key must not be echoed in settings view")
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), "gui-secret") {
+		t.Fatalf("NetAlertX API key written to disk: %s", raw)
+	}
+}
+
+func TestSyncOnStartImportsDevices(t *testing.T) {
+	dbPath := filepath.Join(t.TempDir(), "lan-graph.db")
+	t.Setenv("CT_GRAPH_DB", dbPath)
+
+	nax := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.Header.Get("Authorization") != "Bearer sync-key" {
+			http.Error(w, "unauthorized", http.StatusUnauthorized)
+			return
+		}
+		_ = json.NewEncoder(w).Encode([]map[string]string{{
+			"DeviceMac": "11:22:33:44:55:66", "DeviceIP": "192.168.1.9", "Devicename": "cam",
+			"DeviceStatus": "online",
+		}})
+	}))
+	defer nax.Close()
+
+	cfg := config.Default()
+	cfg.Integrations.NetAlertX.URL = nax.URL
+	cfg.Integrations.NetAlertX.APIKey = "sync-key"
+	cfg.Integrations.NetAlertX.SyncOnStart = true
+	srv := httptest.NewServer(Handler(cfg))
+	defer srv.Close()
+
+	deadline := time.Now().Add(2 * time.Second)
+	var devices []graph.DeviceRecord
+	for time.Now().Before(deadline) {
+		resp, err := http.Get(srv.URL + "/api/lan/devices")
+		if err != nil {
+			t.Fatal(err)
+		}
+		devices = nil
+		_ = json.NewDecoder(resp.Body).Decode(&devices)
+		resp.Body.Close()
+		if len(devices) == 1 && devices[0].MAC == "11:22:33:44:55:66" {
+			return
+		}
+		time.Sleep(25 * time.Millisecond)
+	}
+	t.Fatalf("devices not synced: %+v", devices)
+}
+
 func TestSettingsHonorsExplicitConfigPathOverEnv(t *testing.T) {
 	explicit := writeTempConfig(t, "concurrency: 4\ntimeouts:\n  command_seconds: 120\nstorage:\n  max_records: 1000\n")
 	decoy := writeTempConfig(t, "concurrency: 4\ntimeouts:\n  command_seconds: 120\nstorage:\n  max_records: 1000\n")
@@ -777,6 +859,9 @@ func TestGUINewRendererElements(t *testing.T) {
 		`security-headers-section`,
 		`technologies-section`,
 		`data-step="devices"`,
+		`key: "ipv6"`,
+		`netalertx_api_key`,
+		"ASN / BGP",
 		"mailsec(data)",
 		"ipgeo(data)",
 	} {

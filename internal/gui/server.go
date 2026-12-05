@@ -24,6 +24,7 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/config"
 	"github.com/ronikoz/atlas-recon/internal/engine"
 	"github.com/ronikoz/atlas-recon/internal/graph"
+	"github.com/ronikoz/atlas-recon/internal/netalertx"
 	"github.com/ronikoz/atlas-recon/internal/storage"
 	"github.com/ronikoz/atlas-recon/internal/version"
 	"gopkg.in/yaml.v3"
@@ -38,10 +39,11 @@ type Options struct {
 }
 
 type liveConfig struct {
-	mu          sync.RWMutex
-	cfg         config.Config
-	diskAPIKeys map[string]string
-	path        string
+	mu                  sync.RWMutex
+	cfg                 config.Config
+	diskAPIKeys         map[string]string
+	diskNetAlertXAPIKey string
+	path                string
 }
 
 func (lc *liveConfig) get() config.Config {
@@ -137,9 +139,10 @@ func newHandler(cfg config.Config, opts Options) (http.Handler, func()) {
 	graphStore, _ := graph.Open(graph.DefaultDBPath())
 
 	live := &liveConfig{
-		cfg:         cfg,
-		diskAPIKeys: maps.Clone(cfg.APIKeys),
-		path:        resolveConfigWritePath(opts.ConfigPath),
+		cfg:                 cfg,
+		diskAPIKeys:         maps.Clone(cfg.APIKeys),
+		diskNetAlertXAPIKey: cfg.Integrations.NetAlertX.APIKey,
+		path:                resolveConfigWritePath(opts.ConfigPath),
 	}
 	if live.diskAPIKeys == nil {
 		live.diskAPIKeys = map[string]string{}
@@ -148,6 +151,9 @@ func newHandler(cfg config.Config, opts Options) (http.Handler, func()) {
 		live.cfg.APIKeys = map[string]string{}
 	} else {
 		live.cfg.APIKeys = maps.Clone(cfg.APIKeys)
+	}
+	if graphStore != nil {
+		maybeSyncNetAlertXOnStart(graphStore, live.get())
 	}
 	registry := newJobRegistry()
 
@@ -524,6 +530,7 @@ type settingsPatch struct {
 		OpenSky *string `json:"opensky"`
 	} `json:"apikeys"`
 	NetAlertXURL      *string `json:"netalertx_url"`
+	NetAlertXAPIKey   *string `json:"netalertx_api_key"`
 	WebhookURL        *string `json:"webhook_url"`
 	MonitorInterval   *int    `json:"monitor_interval_sec"`
 	AlertNewDevice    *bool   `json:"alert_new_device"`
@@ -544,6 +551,7 @@ func settingsView(cfg config.Config) map[string]any {
 		"storage_max_records":   cfg.Storage.MaxRecords,
 		"apikeys":               map[string]string{"nasa": nasa, "opensky": opensky},
 		"netalertx_url":         cfg.Integrations.NetAlertX.URL,
+		"netalertx_api_key_set": cfg.Integrations.NetAlertX.APIKey != "",
 		"webhook_url":           cfg.Monitor.WebhookURL,
 		"monitor_interval_sec":  cfg.Monitor.IntervalSeconds,
 		"alert_new_device":      cfg.Monitor.AlertOn.NewDevice,
@@ -586,6 +594,9 @@ func applySettingsPatch(cfg config.Config, body settingsPatch) (config.Config, e
 	}
 	if body.NetAlertXURL != nil {
 		cfg.Integrations.NetAlertX.URL = strings.TrimSpace(*body.NetAlertXURL)
+	}
+	if body.NetAlertXAPIKey != nil {
+		cfg.Integrations.NetAlertX.APIKey = strings.TrimSpace(*body.NetAlertXAPIKey)
 	}
 	if body.WebhookURL != nil {
 		cfg.Monitor.WebhookURL = strings.TrimSpace(*body.WebhookURL)
@@ -631,6 +642,7 @@ func writeSettingsFile(live *liveConfig, cfg config.Config) error {
 	diskCfg := cfg
 	live.mu.RLock()
 	diskCfg.APIKeys = maps.Clone(live.diskAPIKeys)
+	diskCfg.Integrations.NetAlertX.APIKey = live.diskNetAlertXAPIKey
 	live.mu.RUnlock()
 	if diskCfg.APIKeys == nil {
 		diskCfg.APIKeys = map[string]string{}
@@ -841,6 +853,29 @@ func parseWindow(raw string) (time.Duration, error) {
 		return 0, fmt.Errorf("invalid duration %q", raw)
 	}
 	return window, nil
+}
+
+// maybeSyncNetAlertXOnStart imports NetAlertX devices when sync_on_start is enabled.
+// Best-effort: failures are ignored so GUI startup is never blocked.
+func maybeSyncNetAlertXOnStart(store *graph.Store, cfg config.Config) {
+	if store == nil || !cfg.Integrations.NetAlertX.SyncOnStart {
+		return
+	}
+	url := strings.TrimSpace(cfg.Integrations.NetAlertX.URL)
+	if url == "" {
+		return
+	}
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), 30*time.Second)
+		defer cancel()
+		devices, err := netalertx.FetchDevices(ctx, url, cfg.Integrations.NetAlertX.APIKey)
+		if err != nil {
+			return
+		}
+		for _, d := range devices {
+			_ = store.UpsertDevice(d)
+		}
+	}()
 }
 
 func writeJSON(w http.ResponseWriter, value any) {
