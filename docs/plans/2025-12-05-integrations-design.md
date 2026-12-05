@@ -423,6 +423,32 @@ Add `RobotsTxt` and `Sitemap` structs to `ProbeResult`.
 CLI: `ct web example.com --site` (fetches robots + sitemap)
 GUI: shown in `web` renderer as a collapsed "Site structure" section.
 
+#### B8b — Robots.txt and Sitemap (`internal/web`)
+
+Extend `Probe` to optionally fetch and parse site structure metadata.
+
+```go
+type RobotsTxt struct {
+    Present      bool     `json:"present"`
+    Crawlable    bool     `json:"crawlable"`    // false if Disallow: / for *
+    DisallowCount int     `json:"disallow_count"`
+    UserAgents   []string `json:"user_agents,omitempty"`
+    SitemapURLs  []string `json:"sitemap_urls,omitempty"`
+    Raw          string   `json:"raw,omitempty"`
+}
+
+type Sitemap struct {
+    URL       string `json:"url"`
+    URLCount  int    `json:"url_count"`
+    IsIndex   bool   `json:"is_index"`    // sitemap index pointing to sub-sitemaps
+    Compressed bool  `json:"compressed"` // served as gzip
+    Error     string `json:"error,omitempty"`
+}
+```
+
+CLI: `ct web example.com --site` fetches robots.txt and the first sitemap listed.
+GUI: shown in the `web` renderer as a collapsed "Site structure" section showing crawl status, disallow count, and URL count.
+
 #### B9 — Social Tags (`internal/web`)
 
 Parse `<meta property="og:*">` and `<meta name="twitter:*">` tags from the response body.
@@ -440,7 +466,11 @@ type SocialTags struct {
 
 Always included in `ct web` output.
 
-#### B10 — Domain Blocklist Check (`internal/web` or `internal/dns`)
+#### B9b — Social Tags (`internal/web`) — Implementation Note
+
+Social tag parsing is added as a sub-task within Task 8 of the implementation plan. The `SocialTags` struct is parsed from meta tags during `Probe` and attached to `ProbeResult`. No separate design section is needed beyond what B9 specifies.
+
+#### B10 — Domain Blocklist Check (`internal/dns`)
 
 DNS-based blocklist queries. For a given domain/IP, query:
 - `{reversed_ip}.zen.spamhaus.org` — Spamhaus ZEN (spam/malware)
@@ -461,8 +491,10 @@ type BlocklistEntry struct {
 }
 ```
 
-CLI: `ct web example.com --blocklist` or `ct dns example.com --blocklist`
-GUI: shown as a "Reputation" section in the `web` renderer.
+**Blocklist checks are owned by `ct dns`**, not `ct web`. The blocklist lookup operates on resolved IP addresses, which `ct dns` already has after a lookup. `ct web` can invoke the blocklist via the DNS package after resolving the target, but the flag lives on `ct dns`.
+
+CLI: `ct dns example.com --blocklist`
+GUI: shown as a "Reputation" section in the `dns` renderer (and surfaced in the `web` renderer when the web probe includes DNS resolution).
 
 #### B11 — WHOIS Structured Parsing (`internal/osint`)
 
@@ -567,7 +599,42 @@ The `lan_monitor` category groups tools that report on persistent device invento
 
 ## Config Changes
 
-New sections in `config.Config` and `configs/default.yaml`:
+New sections in `config.Config` and `configs/default.yaml`.
+
+**`config.Config` struct additions:**
+```go
+type Config struct {
+    // ...existing fields unchanged...
+    Monitor      MonitorConfig      `yaml:"monitor"`
+    Integrations IntegrationsConfig `yaml:"integrations"`
+}
+
+type MonitorConfig struct {
+    IntervalSeconds int    `yaml:"interval_seconds"` // default: 60
+    CIDR            string `yaml:"cidr"`
+    Ports           string `yaml:"ports"`
+    WebhookURL      string `yaml:"webhook_url"`
+    AlertOn         struct {
+        NewDevice     bool `yaml:"new_device"`
+        DeviceOffline bool `yaml:"device_offline"`
+        NewPort       bool `yaml:"new_port"`
+        DuplicateMAC  bool `yaml:"duplicate_mac"`
+    } `yaml:"alert_on"`
+}
+
+type IntegrationsConfig struct {
+    NetAlertX struct {
+        URL         string `yaml:"url"`
+        APIKey      string `yaml:"api_key"`
+        SyncOnStart bool   `yaml:"sync_on_start"`
+    } `yaml:"netalertx"`
+    OUIPath string `yaml:"oui_path"` // optional override for OUI database file
+}
+```
+
+`config.Default()` initializes `Monitor.IntervalSeconds = 60`, all `AlertOn` booleans = true, and all string fields to "".
+
+**`configs/default.yaml` additions:**
 
 ```yaml
 monitor:
@@ -589,6 +656,22 @@ integrations:
   oui_path: ""    # optional override for OUI database file
 ```
 
+**`engine.Request` additions:**
+```go
+// New fields added to engine.Request:
+IPv6 bool `json:"ipv6"` // enable IPv6 passive monitoring in lan discover (default true)
+```
+
+`ApplyArgs` gains `case arg == "--ipv6": req.IPv6 = true` and `case arg == "--no-ipv6": req.IPv6 = false`. The `lan discover` `Info` entry in `Commands()` gains `"ipv6"` in its `Fields` slice. The `index.html` `specs` map gains `ipv6: { label: "IPv6 passive monitoring", key: "ipv6", check: true }`.
+
+**`suite.Input` addition:**
+```go
+// New field added to suite.Input:
+CIDR string
+```
+
+`assign()` gains: if the target matches CIDR notation (`strings.Contains(in.Target, "/")` and `net.ParseCIDR` succeeds), set `in.CIDR = in.Target`. This feeds `nbtscan` and `nmap-ping` build functions.
+
 ---
 
 ## New Commands Summary
@@ -604,10 +687,10 @@ integrations:
 | `ct oui update` | Utility | Update OUI vendor database |
 
 Existing commands extended:
-- `ct web` → `+--headers`, `+--fingerprint`, `+--site`, `+--blocklist` (all on by default)
-- `ct dns` → `+--dnssec`, `+--geoip`, `+--asn`
+- `ct web` → `+--headers`, `+--fingerprint`, `+--site`, `+--blocklist` (headers and fingerprint on by default; `--site` and `--blocklist` are opt-in flags)
+- `ct dns` → `+--dnssec`, `+--geoip`, `+--asn`, `+--blocklist`, `+SOA type added to default set`
 - `ct osint` → structured WHOIS fields in output
-- `ct lan discover` → `+MAC`, `+vendor`, `+hostname`, `+device type`, `+IPv6`, auto-updates `lan_devices`
+- `ct lan discover` → `+MAC`, `+vendor`, `+hostname`, `+device type`, `+IPv6` (via `--ipv6` flag, default true), auto-updates `lan_devices`
 
 ---
 
@@ -646,10 +729,12 @@ Existing commands extended:
 | `internal/techfp/signatures.json` | New embedded signatures |
 | `internal/monitor/monitor.go` | New package — scan loop, diff engine |
 | `internal/webhook/webhook.go` | New package — outbound webhook |
-| `internal/web/web.go` | +headers, +cookies, +SSL chain, +robots, +sitemap, +social tags, +blocklist |
+| `internal/web/web.go` | +headers, +cookies, +SSL chain, +robots, +sitemap, +social tags, +blocklist (via DNS) |
 | `internal/web/headers.go` | New file — header analysis and grading |
-| `internal/dns/dns.go` | +DNSSEC, +SOA, +ASN enrichment |
+| `internal/web/tls.go` | New file — shared CertInfo / CertChain types, consolidates TLS extraction |
+| `internal/dns/dns.go` | +DNSSEC, +SOA added to default record types, +ASN enrichment via ipgeo, +blocklist |
 | `internal/dns/dnssec.go` | New file — DNSSEC validation |
+| `internal/dns/blocklist.go` | New file — DNS-based IP reputation checks |
 | `internal/osint/osint.go` | +structured WHOIS parsing |
 | `internal/crawl/discover.go` | +ARP/MAC resolution, +IPv6 passive, +hostname |
 | `internal/crawl/classify.go` | New file — device type classification |
