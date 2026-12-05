@@ -7,6 +7,8 @@ import (
 	"net"
 	"strings"
 	"time"
+
+	mdns "github.com/miekg/dns"
 )
 
 var (
@@ -48,7 +50,7 @@ func LookupWithRetry(domain string, types []string, attempts int) ([]Record, err
 }
 
 // Lookup resolves a domain for the requested record types.
-// Supported types: A, AAAA, MX, NS, TXT, CNAME, PTR.
+// Supported types: A, AAAA, MX, NS, TXT, CNAME, PTR, SOA.
 func Lookup(domain string, types []string) ([]Record, error) {
 	var all []Record
 	var errs []string
@@ -85,6 +87,8 @@ func lookupType(domain, t string) ([]Record, error) {
 		return lookupCNAME(domain)
 	case "PTR":
 		return lookupPTR(domain)
+	case "SOA":
+		return lookupSOA(domain)
 	default:
 		return nil, fmt.Errorf("unsupported record type: %s", t)
 	}
@@ -183,6 +187,40 @@ func lookupCNAME(domain string) ([]Record, error) {
 		return nil, nil
 	}
 	return []Record{{Name: domain, Type: "CNAME", Value: cname}}, nil
+}
+
+func lookupSOA(domain string) ([]Record, error) {
+	domain = strings.TrimSpace(domain)
+	if domain == "" {
+		return nil, fmt.Errorf("empty domain")
+	}
+	msg := new(mdns.Msg)
+	msg.SetQuestion(mdns.Fqdn(domain), mdns.TypeSOA)
+	var resp *mdns.Msg
+	for _, server := range resolverServers() {
+		r, err := dnsExchange(msg, server)
+		if err != nil || r == nil {
+			continue
+		}
+		resp = r
+		break
+	}
+	if resp == nil {
+		return nil, fmt.Errorf("SOA query failed")
+	}
+	var recs []Record
+	for _, rr := range resp.Answer {
+		soa, ok := rr.(*mdns.SOA)
+		if !ok {
+			continue
+		}
+		value := fmt.Sprintf("%s %s %d %d %d %d %d",
+			strings.TrimSuffix(soa.Ns, "."),
+			strings.TrimSuffix(soa.Mbox, "."),
+			soa.Serial, soa.Refresh, soa.Retry, soa.Expire, soa.Minttl)
+		recs = append(recs, Record{Name: domain, Type: "SOA", Value: value, TTL: soa.Hdr.Ttl})
+	}
+	return recs, nil
 }
 
 // FormatRecords returns a human-readable table of DNS records.

@@ -123,20 +123,24 @@ func dnsCmd() *cobra.Command {
 	var typesStr string
 	var dnssec bool
 	var geoip bool
+	var asn bool
+	var blocklist bool
 	cmd := &cobra.Command{
 		Use:   "dns <domain>",
 		Short: "Run DNS lookups and record gathering",
 		Args:  cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runEachTarget(args, targetsFile, "usage: ct dns <domain>", func(domain string) error {
-				return runNativeDNS(domain, typesStr, dnssec, geoip)
+				return runNativeDNS(domain, typesStr, dnssec, geoip, asn, blocklist)
 			})
 		},
 	}
 	cmd.Flags().StringVar(&targetsFile, "targets-file", "", "file with one target per line")
-	cmd.Flags().StringVar(&typesStr, "types", "A,AAAA,MX,NS,TXT,CNAME", "record types to query, including PTR for an IP")
+	cmd.Flags().StringVar(&typesStr, "types", "A,AAAA,MX,NS,TXT,CNAME,SOA", "record types to query, including PTR for an IP")
 	cmd.Flags().BoolVar(&dnssec, "dnssec", false, "validate DNSSEC (DNSKEY + AD bit)")
 	cmd.Flags().BoolVar(&geoip, "geoip", false, "geolocate A/AAAA answers via ip-api.com")
+	cmd.Flags().BoolVar(&asn, "asn", false, "ASN and BGP prefix via Team Cymru DNS")
+	cmd.Flags().BoolVar(&blocklist, "blocklist", false, "check A answers against Spamhaus/SURBL/SORBS")
 	return cmd
 }
 
@@ -221,19 +225,21 @@ func webCmd() *cobra.Command {
 	var targetsFile string
 	var webInsecure bool
 	var webTimeout int
+	var webSite bool
 	cmd := &cobra.Command{
 		Use:   "web <url>",
 		Short: "Run web-specific checks",
 		Args:  cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runEachTarget(args, targetsFile, "usage: ct web <url>", func(target string) error {
-				return runNativeWeb(target, webTimeout, webInsecure)
+				return runNativeWeb(target, webTimeout, webInsecure, webSite)
 			})
 		},
 	}
 	cmd.Flags().StringVar(&targetsFile, "targets-file", "", "file with one target per line")
 	cmd.Flags().BoolVar(&webInsecure, "insecure", false, "skip TLS certificate verification")
 	cmd.Flags().IntVar(&webTimeout, "timeout", 0, "request timeout in seconds (default from config)")
+	cmd.Flags().BoolVar(&webSite, "site", false, "fetch robots.txt and sitemap")
 	return cmd
 }
 
@@ -917,7 +923,7 @@ func runScan(target, portSpec string) error {
 	return nil
 }
 
-func runNativeDNS(domain, typesStr string, doDNSSEC, doGeoIP bool) error {
+func runNativeDNS(domain, typesStr string, doDNSSEC, doGeoIP, doASN, doBlocklist bool) error {
 	started := time.Now()
 	rtypes := strings.Split(typesStr, ",")
 	for i := range rtypes {
@@ -940,13 +946,11 @@ func runNativeDNS(domain, typesStr string, doDNSSEC, doGeoIP bool) error {
 			text += "\n"
 		}
 	}
+	ips := dnsAnswerIPs(records)
 	if doGeoIP {
 		var geos []ipgeo.GeoResult
-		for _, rec := range records {
-			if rec.Type != "A" && rec.Type != "AAAA" {
-				continue
-			}
-			g, gErr := ipgeo.Lookup(context.Background(), rec.Value)
+		for _, ip := range ips {
+			g, gErr := ipgeo.Lookup(context.Background(), ip)
 			if gErr == nil {
 				geos = append(geos, g)
 			}
@@ -958,6 +962,25 @@ func runNativeDNS(domain, typesStr string, doDNSSEC, doGeoIP bool) error {
 			}
 		}
 	}
+	if doASN {
+		asns := dns.LookupASNMany(context.Background(), ips)
+		if len(asns) > 0 {
+			payload["asn"] = asns
+			text += dns.FormatASN(asns)
+		}
+	}
+	if doBlocklist {
+		bls := dns.CheckBlocklistMany(context.Background(), ips)
+		if len(bls) == 0 {
+			if ip := net.ParseIP(strings.TrimSpace(domain)); ip != nil {
+				bls = []dns.BlocklistResult{dns.CheckBlocklist(context.Background(), domain)}
+			}
+		}
+		if len(bls) > 0 {
+			payload["blocklist"] = bls
+			text += dns.FormatBlocklists(bls)
+		}
+	}
 	storeNativePayload("dns", "dns", []string{domain, "--types", typesStr}, payload, started, time.Now(), "")
 	if cfg.Output.JSON {
 		enc := json.NewEncoder(os.Stdout)
@@ -966,6 +989,22 @@ func runNativeDNS(domain, typesStr string, doDNSSEC, doGeoIP bool) error {
 	}
 	fmt.Print(text)
 	return nil
+}
+
+func dnsAnswerIPs(records []dns.Record) []string {
+	var ips []string
+	seen := map[string]bool{}
+	for _, rec := range records {
+		if rec.Type != "A" && rec.Type != "AAAA" {
+			continue
+		}
+		if seen[rec.Value] {
+			continue
+		}
+		seen[rec.Value] = true
+		ips = append(ips, rec.Value)
+	}
+	return ips
 }
 
 func runMailsec(domain string) error {
@@ -1003,7 +1042,7 @@ func runIPGeo(ip string) error {
 	return nil
 }
 
-func runNativeWeb(target string, timeoutSec int, insecure bool) error {
+func runNativeWeb(target string, timeoutSec int, insecure, site bool) error {
 	started := time.Now()
 	timeout := time.Duration(cfg.Timeouts.CommandSeconds)
 	if timeoutSec > 0 {
@@ -1014,6 +1053,7 @@ func runNativeWeb(target string, timeoutSec int, insecure bool) error {
 	result, err := web.Probe(target, web.ProbeOptions{
 		Timeout:  timeout,
 		Insecure: insecure,
+		Site:     site,
 	})
 	if err != nil {
 		return err

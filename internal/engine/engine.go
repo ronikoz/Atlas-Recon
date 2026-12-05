@@ -6,6 +6,7 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"net"
 	"strconv"
 	"strings"
 	"time"
@@ -79,6 +80,9 @@ type Request struct {
 	EventType     string        `json:"event_type"`
 	DNSSEC        bool          `json:"dnssec"`
 	GeoIP         bool          `json:"geoip"`
+	ASN           bool          `json:"asn"`
+	Blocklist     bool          `json:"blocklist"`
+	Site          bool          `json:"site"`
 	URL           string        `json:"url"`
 	APIKey        string        `json:"api_key"`
 	DryRun        bool          `json:"dry_run"`
@@ -96,8 +100,8 @@ type Result struct {
 func Commands() []Info {
 	return []Info{
 		{Name: "scan", Group: "Network", Description: "TCP connect scan", NeedsTarget: true, Hint: "example.com", ArgsHint: "--ports 22,80,443", Fields: []string{"target", "ports", "engine", "timeout"}},
-		{Name: "dns", Group: "Network", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX --dnssec", Fields: []string{"target", "types"}},
-		{Name: "web", Group: "Network", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10", Fields: []string{"target", "timeout", "insecure"}},
+		{Name: "dns", Group: "Network", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX,SOA --dnssec --asn --blocklist", Fields: []string{"target", "types", "dnssec", "geoip", "asn", "blocklist"}},
+		{Name: "web", Group: "Network", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10 --site", Fields: []string{"target", "timeout", "insecure", "site"}},
 		{Name: "mailsec", Group: "Network", Description: "SPF, DMARC and DKIM check", NeedsTarget: true, Hint: "example.com", Fields: []string{"target"}},
 		{Name: "ipgeo", Group: "Network", Description: "IP geolocation and ASN info", NeedsTarget: true, Hint: "8.8.8.8", Fields: []string{"target"}},
 		{Name: "recon", Group: "Recon", Description: "Subdomains from crt.sh", NeedsTarget: true, Hint: "example.com", Fields: []string{"target", "limit"}},
@@ -111,7 +115,7 @@ func Commands() []Info {
 		{Name: "flight", Group: "Intelligence", Description: "OpenSky aircraft", NeedsTarget: true, Hint: "48.85,2.35", ArgsHint: "--radius 50", Fields: []string{"target", "radius"}},
 		{Name: "war", Group: "Intelligence", Description: "ISW reports and map links", NeedsTarget: true, Hint: "48.4,31.1", Fields: []string{"target", "limit"}},
 		{Name: "report", Group: "Reports", Description: "Markdown report from stored results", ArgsHint: "--title Weekly", Fields: []string{"title"}},
-		{Name: "lan discover", Group: "LAN", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443", Fields: []string{"target", "cidr", "ports", "local", "inspect", "max_hosts", "timeout"}},
+		{Name: "lan discover", Group: "LAN", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443 --ipv6", Fields: []string{"target", "cidr", "ports", "local", "inspect", "max_hosts", "timeout", "ipv6"}},
 		{Name: "lan crawl", Group: "LAN", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20", Fields: []string{"target", "cidr", "ports", "depth", "max_pages", "max_hosts", "timeout", "allow_external"}},
 		{Name: "lan map", Group: "LAN", Description: "Show the stored LAN map", ArgsHint: "--format markdown", Fields: []string{"format"}},
 		{Name: "lan devices", Group: "LAN", Description: "Persistent device inventory", ArgsHint: "--status online", Fields: []string{"status", "limit"}},
@@ -203,6 +207,12 @@ func ApplyArgs(req *Request, args []string) {
 			req.DNSSEC = true
 		case arg == "--geoip":
 			req.GeoIP = true
+		case arg == "--asn":
+			req.ASN = true
+		case arg == "--blocklist":
+			req.Blocklist = true
+		case arg == "--site":
+			req.Site = true
 		}
 	}
 }
@@ -373,13 +383,11 @@ func runDNS(ctx context.Context, req Request) (Result, error) {
 			text += "\n"
 		}
 	}
+	ips := dnsAnswerIPs(records)
 	if req.GeoIP {
 		var geos []ipgeo.GeoResult
-		for _, rec := range records {
-			if rec.Type != "A" && rec.Type != "AAAA" {
-				continue
-			}
-			g, gErr := ipgeo.Lookup(ctx, rec.Value)
+		for _, ip := range ips {
+			g, gErr := ipgeo.Lookup(ctx, ip)
 			if gErr == nil {
 				geos = append(geos, g)
 			}
@@ -391,7 +399,42 @@ func runDNS(ctx context.Context, req Request) (Result, error) {
 			}
 		}
 	}
+	if req.ASN {
+		asns := dns.LookupASNMany(ctx, ips)
+		if len(asns) > 0 {
+			payload["asn"] = asns
+			text += dns.FormatASN(asns)
+		}
+	}
+	if req.Blocklist {
+		bls := dns.CheckBlocklistMany(ctx, ips)
+		if len(bls) == 0 {
+			if net.ParseIP(strings.TrimSpace(req.Target)) != nil {
+				bls = []dns.BlocklistResult{dns.CheckBlocklist(ctx, req.Target)}
+			}
+		}
+		if len(bls) > 0 {
+			payload["blocklist"] = bls
+			text += dns.FormatBlocklists(bls)
+		}
+	}
 	return Result{Text: text, Data: payload}, nil
+}
+
+func dnsAnswerIPs(records []dns.Record) []string {
+	var ips []string
+	seen := map[string]bool{}
+	for _, rec := range records {
+		if rec.Type != "A" && rec.Type != "AAAA" {
+			continue
+		}
+		if seen[rec.Value] {
+			continue
+		}
+		seen[rec.Value] = true
+		ips = append(ips, rec.Value)
+	}
+	return ips
 }
 
 func runMailsec(ctx context.Context, req Request) (Result, error) {
@@ -405,7 +448,7 @@ func runIPGeo(ctx context.Context, req Request) (Result, error) {
 }
 
 func runWeb(req Request) (Result, error) {
-	probe, err := web.Probe(req.Target, web.ProbeOptions{Timeout: req.Timeout, Insecure: req.Insecure})
+	probe, err := web.Probe(req.Target, web.ProbeOptions{Timeout: req.Timeout, Insecure: req.Insecure, Site: req.Site})
 	if err != nil {
 		return Result{}, err
 	}
@@ -514,7 +557,7 @@ func runReport(req Request) (Result, error) {
 
 func splitTypes(raw string) []string {
 	if strings.TrimSpace(raw) == "" {
-		raw = "A,AAAA,MX,NS,TXT,CNAME"
+		raw = "A,AAAA,MX,NS,TXT,CNAME,SOA"
 	}
 	parts := strings.Split(raw, ",")
 	out := make([]string, 0, len(parts))

@@ -152,12 +152,47 @@ func TestLookupPTRAndRetry(t *testing.T) {
 }
 
 func TestLookupUnsupportedType(t *testing.T) {
-	_, err := Lookup("cloudflare.com", []string{"SOA"})
+	_, err := Lookup("cloudflare.com", []string{"FOOBAR"})
 	if err == nil {
-		t.Fatal("expected error for unsupported type SOA")
+		t.Fatal("expected error for unsupported type FOOBAR")
 	}
 	if !strings.Contains(err.Error(), "unsupported record type") {
 		t.Errorf("expected 'unsupported record type', got: %v", err)
+	}
+}
+
+func TestLookupSOA(t *testing.T) {
+	orig := dnsExchange
+	dnsExchange = func(msg *mdns.Msg, server string) (*mdns.Msg, error) {
+		if msg.Question[0].Qtype != mdns.TypeSOA {
+			t.Fatalf("qtype %d", msg.Question[0].Qtype)
+		}
+		resp := new(mdns.Msg)
+		resp.Answer = []mdns.RR{
+			&mdns.SOA{
+				Hdr:     mdns.RR_Header{Name: "example.com.", Rrtype: mdns.TypeSOA, Class: mdns.ClassINET, Ttl: 3600},
+				Ns:      "ns1.example.com.",
+				Mbox:    "hostmaster.example.com.",
+				Serial:  2026010101,
+				Refresh: 7200,
+				Retry:   900,
+				Expire:  1209600,
+				Minttl:  3600,
+			},
+		}
+		return resp, nil
+	}
+	t.Cleanup(func() { dnsExchange = orig })
+
+	recs, err := Lookup("example.com", []string{"SOA"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(recs) != 1 || recs[0].Type != "SOA" {
+		t.Fatalf("%+v", recs)
+	}
+	if !strings.Contains(recs[0].Value, "ns1.example.com") || !strings.Contains(recs[0].Value, "2026010101") {
+		t.Fatalf("value %q", recs[0].Value)
 	}
 }
 

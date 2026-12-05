@@ -9,6 +9,22 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/config"
 )
 
+func TestApplyArgsFlags(t *testing.T) {
+	req := Request{}
+	ApplyArgs(&req, []string{"--asn", "--blocklist", "--site", "--no-ipv6", "--dnssec", "--geoip"})
+	if !req.ASN || !req.Blocklist || !req.Site || !req.DNSSEC || !req.GeoIP {
+		t.Fatalf("%+v", req)
+	}
+	if req.IPv6 == nil || *req.IPv6 {
+		t.Fatalf("expected --no-ipv6, got %+v", req.IPv6)
+	}
+	req2 := Request{}
+	ApplyArgs(&req2, []string{"--ipv6"})
+	if req2.IPv6 == nil || !*req2.IPv6 {
+		t.Fatalf("expected --ipv6 true")
+	}
+}
+
 func TestApplyArgsAndPhone(t *testing.T) {
 	req := Request{Command: "phone", Target: "+14155552671"}
 	ApplyArgs(&req, []string{"--limit", "3", "--local", "--ports", "80,443"})
@@ -70,6 +86,7 @@ func TestCommandFieldsMatchTheForm(t *testing.T) {
 		"source": true, "path": true, "repo": true, "nasa_key": true, "allow_external": true,
 		"status": true, "since": true, "event_type": true, "interval_sec": true, "webhook_url": true,
 		"url": true, "api_key": true, "dry_run": true,
+		"dnssec": true, "geoip": true, "asn": true, "blocklist": true, "site": true, "ipv6": true,
 	}
 	seen := map[string]bool{}
 	for _, cmd := range Commands() {

@@ -21,6 +21,7 @@ type ProbeOptions struct {
 	Timeout         time.Duration
 	FollowRedirects bool
 	Insecure        bool
+	Site            bool // fetch robots.txt + sitemap
 }
 
 // TLSInfo holds extracted TLS certificate metadata.
@@ -59,6 +60,9 @@ type ProbeResult struct {
 	SecurityHeaders *SecurityHeadersResult `json:"security_headers,omitempty"`
 	Cookies         []CookieInfo           `json:"cookies,omitempty"`
 	Technologies    []techfp.Technology    `json:"technologies,omitempty"`
+	Social          *SocialTags            `json:"social,omitempty"`
+	Robots          *RobotsTxt             `json:"robots,omitempty"`
+	Sitemap         *Sitemap               `json:"sitemap,omitempty"`
 	RedirectChain   []string               `json:"redirect_chain"`
 	DurationMs      int64                  `json:"duration_ms"`
 	Error           string                 `json:"error,omitempty"`
@@ -150,6 +154,9 @@ func probeURL(rawURL string, opts ProbeOptions) (*ProbeResult, error) {
 	result.SecurityHeaders = &sec
 	cookieHeader := resp.Header.Get("Set-Cookie")
 	result.Technologies = techfp.Fingerprint(result.Headers, bodyStr, cookieHeader)
+	if social := ParseSocialTags(bodyStr); !social.empty() {
+		result.Social = &social
+	}
 
 	// Extract TLS info + full chain.
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
@@ -165,6 +172,16 @@ func probeURL(rawURL string, opts ProbeOptions) (*ProbeResult, error) {
 			FingerprintSHA256: leaf.FingerprintSHA256,
 			SelfSigned:        leaf.SelfSigned,
 		}
+	}
+
+	if opts.Site {
+		base := result.FinalURL
+		if base == "" {
+			base = rawURL
+		}
+		robots, sm := ProbeSite(base, opts.Timeout)
+		result.Robots = robots
+		result.Sitemap = sm
 	}
 
 	return result, nil
@@ -316,6 +333,46 @@ func FormatProbe(result *ProbeResult) string {
 			}
 		}
 		b.WriteString("\n")
+	}
+	if result.Social != nil && !result.Social.empty() {
+		b.WriteString("Social tags:\n")
+		if result.Social.OGTitle != "" {
+			b.WriteString(fmt.Sprintf("  og:title: %s\n", result.Social.OGTitle))
+		}
+		if result.Social.OGDescription != "" {
+			b.WriteString(fmt.Sprintf("  og:description: %s\n", result.Social.OGDescription))
+		}
+		if result.Social.OGImage != "" {
+			b.WriteString(fmt.Sprintf("  og:image: %s\n", result.Social.OGImage))
+		}
+		if result.Social.TwitterCard != "" {
+			b.WriteString(fmt.Sprintf("  twitter:card: %s\n", result.Social.TwitterCard))
+		}
+	}
+	if result.Robots != nil {
+		if result.Robots.Error != "" && !result.Robots.Present {
+			b.WriteString(fmt.Sprintf("robots.txt: error (%s)\n", result.Robots.Error))
+		} else if !result.Robots.Present {
+			b.WriteString("robots.txt: absent\n")
+		} else {
+			crawl := "crawlable"
+			if !result.Robots.Crawlable {
+				crawl = "blocked"
+			}
+			b.WriteString(fmt.Sprintf("robots.txt: present · %s · %d disallow · %d sitemap refs\n",
+				crawl, result.Robots.DisallowCount, len(result.Robots.SitemapURLs)))
+		}
+	}
+	if result.Sitemap != nil {
+		if result.Sitemap.Error != "" && result.Sitemap.URLCount == 0 {
+			b.WriteString(fmt.Sprintf("sitemap: error (%s)\n", result.Sitemap.Error))
+		} else {
+			kind := "urlset"
+			if result.Sitemap.IsIndex {
+				kind = "index"
+			}
+			b.WriteString(fmt.Sprintf("sitemap: %s · %d entries · %s\n", result.Sitemap.URL, result.Sitemap.URLCount, kind))
+		}
 	}
 	if len(result.RedirectChain) > 0 {
 		b.WriteString(fmt.Sprintf("Redirects: %s\n", strings.Join(result.RedirectChain, " -> ")))

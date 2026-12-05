@@ -96,6 +96,11 @@ func ttlsFromMessage(msg *mdns.Msg) map[string]uint32 {
 			out[r.Target] = r.Hdr.Ttl
 		case *mdns.PTR:
 			out[r.Ptr] = r.Hdr.Ttl
+		case *mdns.SOA:
+			out[fmt.Sprintf("%s %s %d %d %d %d %d",
+				strings.TrimSuffix(r.Ns, "."),
+				strings.TrimSuffix(r.Mbox, "."),
+				r.Serial, r.Refresh, r.Retry, r.Expire, r.Minttl)] = r.Hdr.Ttl
 		}
 	}
 	return out
