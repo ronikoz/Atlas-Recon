@@ -52,7 +52,7 @@ func defaultResultsPath() string {
 
 func Load(path string) (Config, error) {
 	cfg := Default()
-	resolved, err := resolvePath(path)
+	resolved, err := ResolvePath(path)
 	if err != nil {
 		return cfg, err
 	}
@@ -71,7 +71,9 @@ func Load(path string) (Config, error) {
 	return cfg, nil
 }
 
-func resolvePath(path string) (string, error) {
+// ResolvePath returns the config file path that Load would use for the given
+// explicit path (flag), CT_CONFIG, or configs/default.yaml. Empty means no file.
+func ResolvePath(path string) (string, error) {
 	if path != "" {
 		return path, nil
 	}

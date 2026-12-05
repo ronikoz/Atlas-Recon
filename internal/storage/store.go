@@ -5,8 +5,10 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
+	"strings"
 	"time"
 
 	_ "modernc.org/sqlite"
@@ -32,6 +34,8 @@ CREATE INDEX IF NOT EXISTS results_command_idx ON results(command);
 CREATE INDEX IF NOT EXISTS results_started_idx ON results(started_at);
 `
 
+const recordSelectCols = `id, kind, command, args, started_at, finished_at, duration_ms, exit_code, status, stdout, stderr, error, payload`
+
 type Store struct {
 	db         *sql.DB
 	maxRecords int
@@ -55,7 +59,11 @@ type Record struct {
 
 type ListOptions struct {
 	Limit   int
+	Offset  int
 	Command string
+	Search  string // matched against stdout, command, args (LIKE %search%)
+	SortBy  string // "started_at" (default) | "command" | "status"
+	SortDir string // "desc" (default) | "asc"
 }
 
 func Open(path string, maxRecords int) (*Store, error) {
@@ -98,9 +106,16 @@ func (s *Store) autoPrune() error {
 	return err
 }
 
-func (s *Store) DeleteAllRecords() (int, error) {
+func (s *Store) ready() error {
 	if s == nil || s.db == nil {
-		return 0, errors.New("store not initialized")
+		return errors.New("store not initialized")
+	}
+	return nil
+}
+
+func (s *Store) DeleteAllRecords() (int, error) {
+	if err := s.ready(); err != nil {
+		return 0, err
 	}
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
@@ -115,8 +130,8 @@ func (s *Store) DeleteAllRecords() (int, error) {
 }
 
 func (s *Store) PruneOldRecords(olderThan time.Duration) (int, error) {
-	if s == nil || s.db == nil {
-		return 0, errors.New("store not initialized")
+	if err := s.ready(); err != nil {
+		return 0, err
 	}
 	cutoff := time.Now().UTC().Add(-olderThan).Format(time.RFC3339Nano)
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
@@ -137,8 +152,8 @@ func (s *Store) Close() error {
 }
 
 func (s *Store) SaveRecord(record Record) error {
-	if s == nil || s.db == nil {
-		return errors.New("store not initialized")
+	if err := s.ready(); err != nil {
+		return err
 	}
 	argsJSON, err := json.Marshal(record.Args)
 	if err != nil {
@@ -167,25 +182,55 @@ func (s *Store) SaveRecord(record Record) error {
 	return err
 }
 
-func (s *Store) ListRecords(opts ListOptions) ([]Record, error) {
-	if s == nil || s.db == nil {
-		return nil, errors.New("store not initialized")
+func (s *Store) GetRecord(id string) (Record, error) {
+	if err := s.ready(); err != nil {
+		return Record{}, err
 	}
-	limit := opts.Limit
-	if limit <= 0 {
-		limit = 20
-	}
-	query := `SELECT id, kind, command, args, started_at, finished_at, duration_ms, exit_code, status, stdout, stderr, error, payload
-		FROM results`
-	var args []any
-	if opts.Command != "" {
-		query += " WHERE command = ?"
-		args = append(args, opts.Command)
-	}
-	query += " ORDER BY started_at DESC LIMIT ?"
-	args = append(args, limit)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	row := s.db.QueryRowContext(ctx,
+		`SELECT `+recordSelectCols+` FROM results WHERE id = ?`, id)
+	return scanRecord(row)
+}
 
-	rows, err := s.db.Query(query, args...)
+func (s *Store) CountRecords(opts ListOptions) (int, error) {
+	if err := s.ready(); err != nil {
+		return 0, err
+	}
+	where, args := buildWhere(opts)
+	ctx, cancel := context.WithTimeout(context.Background(), 3*time.Second)
+	defer cancel()
+	var total int
+	if err := s.db.QueryRowContext(ctx, `SELECT COUNT(*) FROM results`+where, args...).Scan(&total); err != nil {
+		return 0, err
+	}
+	return total, nil
+}
+
+func (s *Store) ListRecords(opts ListOptions) ([]Record, error) {
+	if err := s.ready(); err != nil {
+		return nil, err
+	}
+	where, args := buildWhere(opts)
+	query := `SELECT ` + recordSelectCols + ` FROM results` + where +
+		fmt.Sprintf(" ORDER BY %s %s", normalizeSortBy(opts.SortBy), normalizeSortDir(opts.SortDir))
+
+	if opts.Limit >= 0 {
+		limit := opts.Limit
+		if limit == 0 {
+			limit = 20
+		}
+		query += " LIMIT ?"
+		args = append(args, limit)
+		if opts.Offset > 0 {
+			query += " OFFSET ?"
+			args = append(args, opts.Offset)
+		}
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx, query, args...)
 	if err != nil {
 		return nil, err
 	}
@@ -193,31 +238,9 @@ func (s *Store) ListRecords(opts ListOptions) ([]Record, error) {
 
 	var records []Record
 	for rows.Next() {
-		var record Record
-		var argsJSON string
-		var startedAt string
-		var finishedAt string
-		if err := rows.Scan(
-			&record.ID,
-			&record.Kind,
-			&record.Command,
-			&argsJSON,
-			&startedAt,
-			&finishedAt,
-			&record.DurationMs,
-			&record.ExitCode,
-			&record.Status,
-			&record.Stdout,
-			&record.Stderr,
-			&record.Error,
-			&record.Payload,
-		); err != nil {
+		record, err := scanRecord(rows)
+		if err != nil {
 			return nil, err
-		}
-		record.StartedAt = parseTime(startedAt)
-		record.FinishedAt = parseTime(finishedAt)
-		if argsJSON != "" {
-			_ = json.Unmarshal([]byte(argsJSON), &record.Args)
 		}
 		records = append(records, record)
 	}
@@ -225,6 +248,76 @@ func (s *Store) ListRecords(opts ListOptions) ([]Record, error) {
 		return nil, err
 	}
 	return records, nil
+}
+
+type rowScanner interface {
+	Scan(dest ...any) error
+}
+
+func scanRecord(row rowScanner) (Record, error) {
+	var record Record
+	var argsJSON string
+	var startedAt string
+	var finishedAt string
+	if err := row.Scan(
+		&record.ID,
+		&record.Kind,
+		&record.Command,
+		&argsJSON,
+		&startedAt,
+		&finishedAt,
+		&record.DurationMs,
+		&record.ExitCode,
+		&record.Status,
+		&record.Stdout,
+		&record.Stderr,
+		&record.Error,
+		&record.Payload,
+	); err != nil {
+		return Record{}, err
+	}
+	record.StartedAt = parseTime(startedAt)
+	record.FinishedAt = parseTime(finishedAt)
+	if argsJSON != "" {
+		_ = json.Unmarshal([]byte(argsJSON), &record.Args)
+	}
+	return record, nil
+}
+
+func buildWhere(opts ListOptions) (string, []any) {
+	var clauses []string
+	var args []any
+	if opts.Command != "" {
+		clauses = append(clauses, "command = ?")
+		args = append(args, opts.Command)
+	}
+	if search := strings.TrimSpace(opts.Search); search != "" {
+		like := "%" + search + "%"
+		clauses = append(clauses, "(stdout LIKE ? OR command LIKE ? OR args LIKE ?)")
+		args = append(args, like, like, like)
+	}
+	if len(clauses) == 0 {
+		return "", args
+	}
+	return " WHERE " + strings.Join(clauses, " AND "), args
+}
+
+func normalizeSortBy(v string) string {
+	switch strings.ToLower(strings.TrimSpace(v)) {
+	case "command":
+		return "command"
+	case "status":
+		return "status"
+	default:
+		return "started_at"
+	}
+}
+
+func normalizeSortDir(v string) string {
+	if strings.EqualFold(strings.TrimSpace(v), "asc") {
+		return "ASC"
+	}
+	return "DESC"
 }
 
 func initSchema(db *sql.DB) error {

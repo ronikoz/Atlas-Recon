@@ -5,6 +5,7 @@ import (
 	"context"
 	"crypto/tls"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -13,6 +14,9 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/ratelimit"
 	"github.com/ronikoz/atlas-recon/internal/version"
 )
+
+// ErrRateLimited is returned when a remote server responds with HTTP 429.
+var ErrRateLimited = errors.New("rate limited by remote server")
 
 // Public is the shared limiter for unauthenticated public APIs (1 request/second).
 var Public = ratelimit.New(1, 1)
@@ -65,12 +69,17 @@ func GetJSON(ctx context.Context, client *http.Client, rawURL string, dest any) 
 		return err
 	}
 	defer resp.Body.Close()
+	switch {
+	case resp.StatusCode == http.StatusTooManyRequests:
+		return ErrRateLimited
+	case resp.StatusCode >= 500:
+		return fmt.Errorf("server error: HTTP %d", resp.StatusCode)
+	case resp.StatusCode < 200 || resp.StatusCode >= 300:
+		return fmt.Errorf("unexpected status: HTTP %d", resp.StatusCode)
+	}
 	body, err := io.ReadAll(io.LimitReader(resp.Body, 8<<20))
 	if err != nil {
 		return err
-	}
-	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
-		return fmt.Errorf("HTTP %d from %s", resp.StatusCode, rawURL)
 	}
 	if err := json.Unmarshal(body, dest); err != nil {
 		return fmt.Errorf("decode %s: %w", rawURL, err)

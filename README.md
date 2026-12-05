@@ -12,7 +12,7 @@ Atlas-Recon is an open-source command-line toolkit for authorized network scanni
 This tool is provided for educational use and authorized security testing only. The user is responsible for obtaining written authorization before testing any system they do not own.
 
 | Permitted | Prohibited |
-| --- | --- |
+|---|---|
 | Testing systems you own or are authorized to assess | Unauthorized scanning or access |
 | Security research with explicit permission | Credential theft, data harvesting, or abuse |
 | Network diagnostics and troubleshooting | Attacks against third-party systems |
@@ -20,33 +20,37 @@ This tool is provided for educational use and authorized security testing only. 
 
 By using Atlas-Recon, you are responsible for complying with applicable laws, obtaining written authorization where required, and limiting activity to approved targets.
 
-## Current version
+---
+
+## Table of Contents
+
+- [Current Version](#current-version)
+- [Quick Start](#quick-start)
+- [Commands](#commands)
+- [JSON Output](#json-output)
+- [Configuration](#configuration)
+- [Local GUI](#local-gui)
+- [LAN Workflow](#lan-workflow)
+- [Optional External Tools](#optional-external-tools)
+- [Architecture Overview](#architecture-overview)
+- [Roadmap](#roadmap)
+- [Troubleshooting](#troubleshooting)
+- [Contributing](#contributing)
+
+---
+
+## Current Version
 
 **0.9.0.** `ct version` prints `Atlas-Recon 0.9.0`. Release builds replace that line with the git commit and build date.
 
 This version:
-
 - Opens `ct gui` in a desktop application window when Chrome, Chromium, Edge, or Brave is installed, and falls back to the system browser.
 - Shows every command in a grouped interface: scan, DNS, web, recon, OSINT, the optional suite, phone, geo, conflict, markets, social, flight, war, report, and LAN discover, crawl, and map.
 - Streams live progress, including LAN host and page counts, and can run one target per line.
 - Stores results with filter, prune, and clear. The LAN map can be shown as Markdown, JSON, or DOT.
 - Fills DNS TTLs from the system resolver, and fills phone line type and carrier from the numbering plan.
-- Keeps the 0.8.0 fixes: cross-site GUI requests are rejected, a multi-target `--json` run is one array, and `ct osint --suite` accepts `--path` and `--repo`.
 
-## Current Status
-
-Atlas-Recon is under active development. The codebase includes:
-
-- A Go CLI. Every command runs in Go.
-- Native concurrent TCP port scanning, with an optional `nmap` engine when `nmap` is installed.
-- DNS lookups, including PTR, with retries.
-- HTTP(S) probing and a bounded LAN crawler with graph export.
-- OSINT, geocoding, phone parsing, conflict, markets, social, flight, and war commands.
-- Optional external OSINT tools (`ct osint --suite`) when those programs are installed.
-- Optional SQLite result storage and a Markdown report built from it.
-- A terminal dashboard and a local graphical interface (`ct gui`).
-
-Python is not required.
+---
 
 ## Quick Start
 
@@ -54,6 +58,8 @@ Python is not required.
 
 - Go 1.24+
 - A Unix-like shell for `build.sh`
+
+Python is not required.
 
 ### Build
 
@@ -73,104 +79,97 @@ go build -o ct ./cmd/ct
 # Help
 ./ct --help
 
-# Native TCP port scanning (Go, no Python)
+# TCP port scan
 ./ct scan example.com --ports 22,80,443
-./ct scan [IP_ADDRESS] --ports 1-1000
 
-# Native DNS lookup (Go, no Python)
-./ct dns example.com
+# DNS lookup
 ./ct dns example.com --types A,AAAA,MX --json
 
-# Native web probe (Go, no Python)
+# HTTP/TLS probe
 ./ct web example.com --json
 
-# LAN discovery (Go, no Python)
+# LAN discovery
 ./ct lan discover --local --ports 80,443,8080,8443
-./ct lan discover --cidr [IP_ADDRESS]/24 --ports 80,443 --inspect --json
-./ct lan crawl --cidr [IP_ADDRESS]/24 --ports 80,443 --depth 1 --max-pages 100 --json
 ./ct lan map --format markdown
 
-# OSINT and reconnaissance
+# OSINT
 ./ct osint example.com
 ./ct recon example.com
+
+# Intelligence
+./ct geo "Paris, France"
+./ct flight "48.85,2.35" --radius 50
+./ct conflict "regional security" --limit 10
 
 # Local graphical interface
 ./ct gui
 
-# Geospatial and intelligence workflows
-./ct geo "Paris, France"
-./ct flight "London"
-./ct conflict "regional security"
-./ct markets "cybersecurity"
-./ct social "security research"
-./ct war "Ukraine"
-
-# Interactive dashboard
+# Interactive terminal dashboard
 ./ct dashboard
 
-# JSON output for automation
-./ct scan example.com --ports 80,443 --json
-./ct geo "Tokyo" --json
-
-# Review stored results
+# Stored results
 ./ct results --limit 10
 ./ct results --command dns --json
 ./ct results --clear
 ./ct results --older-than 30d
+
+# Markdown report from stored results
+./ct report --title "Weekly"
 ```
+
+---
 
 ## Commands
 
-| Command | Purpose | Backend |
-| --- | --- | --- |
-| `scan` | Concurrent TCP port scanning (`--engine nmap` if nmap is installed) | Go |
-| `dns` | DNS lookup, including PTR | Go |
-| `web` | HTTP/HTTPS probing with TLS extraction | Go |
-| `lan discover` | LAN host and service discovery | Go |
-| `lan crawl` | Bounded LAN web crawler | Go |
-| `lan map` | Graph export (JSON, Markdown, DOT) | Go |
-| `dashboard` | Terminal UI. Every action calls the Go engine | Go |
-| `gui` | Local graphical interface at 127.0.0.1 | Go |
-| `results` | List, prune, or clear stored results | Go |
-| `report` | Markdown report from stored results | Go |
-| `osint` | Certificates, WHOIS, and optional DNS enrichment | Go |
-| `osint --suite` | Optional external tools when they are installed | Go |
-| `recon` | Subdomain reconnaissance via crt.sh | Go |
-| `phone` | Phone-number parsing and search links | Go |
-| `geo` | Geocoding and precision assessment | Go |
-| `conflict` | Conflict articles (GDELT) | Go |
-| `markets` | Prediction market events (Polymarket) | Go |
-| `social` | Bluesky posts | Go |
-| `flight` | OpenSky aircraft near a place | Go |
-| `war` | ISW report titles and map links | Go |
-| `version` | Print the build version | Go |
+| Command | Purpose | Key Flags |
+|---|---|---|
+| `scan <target>` | Concurrent TCP port scan | `--ports 22,80,443` or `1-1000`, `--engine nmap` |
+| `dns <target>` | DNS records with TTL | `--types A,AAAA,MX,NS,TXT,CNAME,PTR` |
+| `web <target>` | HTTP/HTTPS probe + TLS | `--insecure`, `--timeout` |
+| `recon <target>` | Subdomains via crt.sh | `--limit` |
+| `osint <target>` | Certs, WHOIS, DNS clustering | `--enrich-dns`, `--limit` |
+| `osint --suite` | Optional external OSINT tools | `--category`, `--source`, `--path`, `--repo` |
+| `phone <number>` | Country, type, carrier, search links | |
+| `geo <place>` | Geocode + Haversine + NASA/ISW links | `--radius`, `--nasa-key` |
+| `conflict <query>` | GDELT conflict articles | `--limit` |
+| `markets <query>` | Polymarket prediction events | `--limit` |
+| `social <handle>` | Bluesky author feed | `--limit` |
+| `flight <lat,lon>` | OpenSky aircraft in bounding box | `--radius` |
+| `war <lat,lon>` | ISW reports and map links | `--limit` |
+| `lan discover` | Discover hosts on a CIDR | `--cidr`, `--local`, `--ports`, `--inspect`, `--max-hosts` |
+| `lan crawl` | Crawl discovered HTTP services | `--depth`, `--max-pages`, `--allow-external-links` |
+| `lan map` | Show stored LAN graph | `--format json\|markdown\|dot` |
+| `report` | Markdown report from stored results | `--title` |
+| `results` | List/prune/clear stored results | `--command`, `--older-than`, `--clear` |
+| `gui` | Open local graphical interface | |
+| `dashboard` | Open terminal UI | |
+| `version` | Print build version | |
+
+All commands accept `--json` for structured output and `--config <path>` for a custom config file.
+
+**Multi-target**: pass `--targets <file>` with one target per line. With `--json`, the output is a single JSON array.
+
+---
 
 ## JSON Output
 
-Commands support `--json` for structured output. The canonical schema reference is [docs/result-envelope.md](./docs/result-envelope.md).
+Add `--json` to any command for structured output. The canonical schema reference is [docs/result-envelope.md](./docs/result-envelope.md).
 
 | Command | JSON shape |
-| --- | --- |
-| `scan` | `scanner.ScanResult` — host, ports, timing |
-| `dns` (native) | `{"records": [dns.Record, ...]}` |
-| `web` (native) | `web.ProbeResult` — status, headers, title, TLS |
+|---|---|
+| `scan` | `scanner.ScanResult` — host, ports, state, banner, timing |
+| `dns` | `{"records": [...]}` with type, value, TTL per record |
+| `web` | `web.ProbeResult` — status, redirect chain, title, TLS details |
 | `lan discover` | `crawl.DiscoveryResult` — CIDR, hosts, open ports, services |
 | `lan crawl` | `{"scan_id": "...", "pages": [...], "links": [...]}` |
-| `results` | Array of `storage.Record` |
-| `recon`, `osint`, `phone`, `geo`, `conflict`, `markets`, `social`, `flight`, `war`, `report` | Typed JSON for that command |
+| `results` | Array of `storage.Record` with payload field containing command-specific JSON |
+| All others | Typed JSON payload for that command |
 
-`ct recon example.com --json` returns the command payload directly:
-
-```json
-{
-  "domain": "example.com",
-  "subdomains": ["api.example.com", "www.example.com"]
-}
-```
+---
 
 ## Configuration
 
-Atlas-Recon loads `configs/default.yaml` when present. Pass an explicit config file with `--config`:
+Atlas-Recon loads `configs/default.yaml` when present in the working directory. Pass an explicit path with `--config`:
 
 ```bash
 ./ct --config /path/to/config.yaml scan example.com
@@ -184,10 +183,10 @@ output:
   json: false
 storage:
   enabled: true
-  results_db: /path/to/results.db  # defaults to OS cache directory
+  results_db: ""       # defaults to OS cache directory
   max_records: 1000
 paths:
-  python: python3
+  python: python3      # only used for plugin scripts
   whois: whois
 apikeys:
   nasa: ""
@@ -195,115 +194,159 @@ apikeys:
   opensky: ""
 ```
 
-Environment overrides:
+Environment variables:
+- `CT_CONFIG` — config file path when `--config` is not set
+- `CT_PYTHON` — override Python binary for plugin execution
 
-- `CT_CONFIG` — config path when `--config` is not set.
-- `CT_API_*` — API keys set via environment take precedence over config file values.
+No API key is required for any command. Keys improve rate limits or unlock additional data for `geo` (NASA), `flight` (OpenSky).
 
-`paths.python` and `CT_PYTHON` are ignored. Atlas-Recon does not run Python.
+---
 
-## Architecture
-
-```text
-cmd/ct/main.go              CLI entry point
-internal/cli/               Cobra command routing
-internal/config/            YAML/env/default configuration
-internal/scanner/           Native concurrent TCP scanner
-internal/dns/               Native DNS resolver (stdlib)
-internal/web/               Native HTTP/HTTPS probe + TLS extraction
-internal/crawl/             LAN discovery, service inspection, scope management
-internal/graph/             LAN graph model, SQLite store, map exporters
-internal/engine/            Command runner used by the dashboard and GUI
-internal/gui/               Local graphical interface
-internal/recon/             crt.sh subdomain lookup
-internal/osint/             Domain OSINT
-internal/suite/             Optional external OSINT tools
-internal/report/            Markdown reports from stored results
-internal/geo/               Nominatim geocoding
-internal/phone/             Phone number parsing
-internal/conflict/          GDELT client
-internal/markets/           Polymarket client
-internal/social/            Bluesky client
-internal/flight/            OpenSky client
-internal/war/               ISW feed and map links
-internal/httpclient/        Shared HTTP client and public-API rate limit
-internal/runner/            Job queue used by the dashboard
-internal/storage/           SQLite result storage
-internal/tui/               Bubble Tea terminal dashboard
-```
-
-## Optional external tools
-
-`ct osint --suite --category domain_dns example.com` runs programs such as `subfinder` or `amass` only when they are already installed. A missing program is reported as skipped. `ct scan --engine nmap` does the same for `nmap`.
-
-`ct gui` serves the graphical interface on `127.0.0.1` and opens it in an application window when a Chromium-based browser is installed. The page groups every command, shows only that command’s inputs, streams progress, and keeps stored results and the LAN map beside the run. It refuses any bind address that is not loopback, and it refuses a cross-site request.
-
-## Development
+## Local GUI
 
 ```bash
-go test ./...
-go build ./...
+./ct gui
 ```
 
-Before submitting changes:
+Opens `http://127.0.0.1:<port>/` in a browser window (Chrome/Chromium/Edge/Brave preferred; falls back to system browser). The GUI:
+- Groups every command with labeled input fields
+- Streams live progress via Server-Sent Events
+- Shows stored results filtered by command
+- Displays the LAN map in Markdown, JSON, or DOT format
+- Binds to loopback only; rejects all cross-site requests
 
-- Run `gofmt` on Go files.
-- Run Go tests.
-- Keep human-readable and `--json` output stable.
+---
+
+## LAN Workflow
+
+LAN commands run in sequence and share a local SQLite graph database:
+
+```bash
+# 1. Discover hosts and inspect their HTTP/TLS services
+./ct lan discover --local --ports 80,443,8080,8443 --inspect
+
+# 2. Crawl discovered web services
+./ct lan crawl --local --depth 1 --max-pages 50
+
+# 3. View the stored graph
+./ct lan map --format markdown
+./ct lan map --format dot     # Graphviz DOT for visualization tools
+./ct lan map --format json    # Full structured data
+```
+
+Use `--cidr 192.168.1.0/24` instead of `--local` to target a specific range.
+
+---
+
+## Optional External Tools
+
+`ct scan --engine nmap` uses nmap when installed; falls back to the native Go scanner otherwise.
+
+`ct osint --suite --category <category>` runs installed external tools:
+
+| Category | Tools |
+|---|---|
+| `core` | sherlock, maigret |
+| `domain_dns` | subfinder, amass |
+| `ip_infra` | naabu, masscan |
+| `email_infra` | theHarvester |
+| `leaks` | trufflehog, gitleaks |
+| `vuln` | nuclei, nikto |
+| `web` | httpx |
+
+Missing tools are reported as `skipped` — they do not cause errors. Use `ct osint --suite --category list` to see the full catalog.
+
+---
+
+## Architecture Overview
+
+```
+cmd/ct/main.go              Entry point
+internal/cli/               Cobra command routing (calls packages directly)
+internal/engine/            Dispatcher used by TUI and GUI
+internal/tui/               Bubbletea terminal dashboard
+internal/gui/               Local HTTP server + embedded frontend
+internal/config/            YAML config loading
+internal/storage/           SQLite result store (all non-LAN commands)
+internal/graph/             Relational SQLite LAN graph + exporters
+internal/crawl/             CIDR scope, host discovery, service inspection, web crawler
+internal/scanner/           Native concurrent TCP scanner
+internal/dns/               DNS resolver with TTL enrichment
+internal/web/               HTTP/TLS probe
+internal/recon/             crt.sh subdomain enumeration
+internal/osint/             WHOIS + certificate clustering
+internal/suite/             Optional external tool runner
+internal/phone/             Phone number analysis
+internal/geo/               Geocoding + geospatial calculations
+internal/social/            Bluesky feed
+internal/flight/            OpenSky aircraft
+internal/war/               ISW RSS
+internal/conflict/          GDELT articles
+internal/markets/           Polymarket events
+internal/report/            Markdown report generation
+internal/runner/            Python subprocess, job queue, dependency installer
+```
+
+For detailed architecture documentation, see [.agents/summary/](./agents/summary/index.md).
+
+---
 
 ## Roadmap
 
 | Phase | Status |
-| --- | --- |
+|---|---|
 | CLI tests + result envelope docs | ✅ |
 | Native DNS + Web modules | ✅ |
 | LAN discovery + HTTP inspection | ✅ |
 | Graph model + exporters (JSON/Markdown/DOT) | ✅ |
 | Bounded LAN crawler | ✅ |
 | Dashboard and GUI on the Go engine | ✅ |
-| Native replacements for the former Python commands | ✅ |
+| Native replacements for former Python commands | ✅ |
 | Rate limiter, HTTP client, version command | ✅ |
-| LAN progress in the dashboard and GUI | ✅ |
+| LAN progress in dashboard and GUI | ✅ |
 | DNS TTL and phone carrier / line type | ✅ |
 | Local GUI as a desktop window | ✅ |
 
-See [docs/plans/](./docs/plans/) for detailed implementation plans and the [comprehensive tasks document](./docs/plans/2026-05-19-comprehensive-tasks.md).
+See [docs/plans/](./docs/plans/) for detailed implementation plans.
+
+---
 
 ## Troubleshooting
 
-### Binary Not Found From Other Directories
+### Binary not found from other directories
 
 ```bash
 go build -o ct ./cmd/ct
-cd /tmp
-/path/to/ct --help
+/full/path/to/ct --help
 ```
 
-### Plugin Extraction Or Dependency Issues
+### Cache or plugin issues
 
-Remove the Atlas-Recon cache directory for your OS and rebuild:
+Remove the Atlas-Recon cache and rebuild:
 
 ```bash
-# Linux
-rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/atlas-recon"
-
 # macOS
 rm -rf "$HOME/Library/Caches/atlas-recon"
+
+# Linux
+rm -rf "${XDG_CACHE_HOME:-$HOME/.cache}/atlas-recon"
 
 ./build.sh
 ```
 
-### Low Geolocation Precision
+### Low geolocation precision
 
 ```bash
-./ct geo "Germany"                   # broad
-./ct geo "Berlin, Germany"           # better
-./ct geo "Potsdamer Platz, Berlin"   # precise
+./ct geo "Germany"                     # broad
+./ct geo "Berlin, Germany"             # better
+./ct geo "Potsdamer Platz, Berlin"     # precise
 ```
 
-### API Rate Limits
+### API rate limits
 
-Plugins call public APIs (Nominatim, OpenSky, crt.sh, GDELT, etc.) which may throttle or change response formats. Use `--json` and retry conservatively.
+Public APIs (Nominatim, OpenSky, crt.sh, GDELT) may throttle requests. Use `--json` and retry with appropriate delays.
+
+---
 
 ## Contributing
 

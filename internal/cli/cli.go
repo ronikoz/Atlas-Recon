@@ -23,10 +23,11 @@ import (
 )
 
 var (
-	cfg         config.Config
-	resultStore *storage.Store
-	cfgPath     string
-	jsonOut     bool
+	cfg             config.Config
+	resultStore     *storage.Store
+	cfgPath         string
+	resolvedCfgPath string
+	jsonOut         bool
 )
 
 func Execute(argv []string) int {
@@ -54,6 +55,10 @@ func buildRoot() *cobra.Command {
 					displayCfg = "(default)"
 				}
 				return fmt.Errorf("config load failed (%s): %w", displayCfg, err)
+			}
+			resolvedCfgPath, err = config.ResolvePath(cfgPath)
+			if err != nil {
+				return fmt.Errorf("config path resolve failed: %w", err)
 			}
 			if jsonOut {
 				cfg.Output.JSON = true

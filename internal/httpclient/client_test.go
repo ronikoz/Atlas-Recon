@@ -4,6 +4,7 @@ import (
 	"context"
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 	"time"
 
@@ -33,5 +34,34 @@ func TestUserAgentAndGetJSON(t *testing.T) {
 	}
 	if gotUA != version.UserAgent() {
 		t.Fatalf("user agent %q", gotUA)
+	}
+}
+
+func TestGetJSONRejects429(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusTooManyRequests)
+		_, _ = w.Write([]byte("rate limited"))
+	}))
+	defer srv.Close()
+	client := New(2*time.Second, false)
+	err := GetJSON(context.Background(), client, srv.URL, &map[string]any{})
+	if err != ErrRateLimited {
+		t.Fatalf("got %v", err)
+	}
+}
+
+func TestGetJSONRejects5xx(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusServiceUnavailable)
+		_, _ = w.Write([]byte("<html>down</html>"))
+	}))
+	defer srv.Close()
+	client := New(2*time.Second, false)
+	err := GetJSON(context.Background(), client, srv.URL, &map[string]any{})
+	if err == nil {
+		t.Fatal("expected error")
+	}
+	if !strings.Contains(err.Error(), "server error: HTTP 503") {
+		t.Fatalf("got %v", err)
 	}
 }

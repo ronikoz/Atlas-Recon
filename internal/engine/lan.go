@@ -21,14 +21,8 @@ func runDiscover(req Request, progress func(string)) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	maxHosts := req.MaxHosts
-	if maxHosts <= 0 {
-		maxHosts = 64
-	}
-	timeout := req.Timeout
-	if timeout <= 0 {
-		timeout = 5 * time.Second
-	}
+	maxHosts := intOr(req.MaxHosts, 256)
+	timeout := durationOr(req.Timeout, 5*time.Second)
 	var lines []string
 	var outputs []any
 	scan := &graph.ScanNode{ID: "lan-" + uuid.NewString(), StartedAt: time.Now()}
@@ -81,22 +75,10 @@ func runCrawl(req Request, progress func(string)) (Result, error) {
 	if err != nil {
 		return Result{}, err
 	}
-	maxHosts := req.MaxHosts
-	if maxHosts <= 0 {
-		maxHosts = 32
-	}
-	depth := req.Depth
-	if depth <= 0 {
-		depth = 1
-	}
-	maxPages := req.MaxPages
-	if maxPages <= 0 {
-		maxPages = 50
-	}
-	timeout := req.Timeout
-	if timeout > 10*time.Second {
-		timeout = 10 * time.Second
-	}
+	maxHosts := intOr(req.MaxHosts, 256)
+	depth := intOr(req.Depth, 1)
+	maxPages := intOr(req.MaxPages, 500)
+	timeout := durationOr(req.Timeout, 30*time.Second)
 	var seeds []string
 	for _, cidr := range cidrs {
 		found, err := crawl.RunDiscoveryProgress(cidr, ports, maxHosts, req.Concurrency, timeout, func(p crawl.HostProgress) {
@@ -186,6 +168,20 @@ func defaultPorts(ports string) string {
 		return "80,443,8080,8443"
 	}
 	return ports
+}
+
+func intOr(v, fallback int) int {
+	if v <= 0 {
+		return fallback
+	}
+	return v
+}
+
+func durationOr(v, fallback time.Duration) time.Duration {
+	if v <= 0 {
+		return fallback
+	}
+	return v
 }
 
 func portNumbers(ports []scanner.PortResult) []int {

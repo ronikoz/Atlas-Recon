@@ -43,7 +43,7 @@ func guiCmd() *cobra.Command {
 		Use:   "gui",
 		Short: "Open the local graphical interface",
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return gui.Serve(cfg, addr, !noOpen)
+			return gui.Serve(cfg, addr, !noOpen, gui.Options{ConfigPath: resolvedCfgPath})
 		},
 	}
 	cmd.Flags().StringVar(&addr, "addr", "127.0.0.1:8787", "loopback address to listen on")

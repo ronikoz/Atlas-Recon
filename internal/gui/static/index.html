@@ -4,6 +4,7 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>Atlas-Recon</title>
+  <script>if(localStorage.theme==="light")document.documentElement.dataset.theme="light"</script>
   <style>
     :root {
       color-scheme: dark;
@@ -20,24 +21,37 @@
       --bad: #f0a3a3;
       --warn: #e7c27a;
     }
+    [data-theme="light"] {
+      color-scheme: light;
+      --bg: #f8f9fb; --rail: #f0f2f5; --card: #ffffff; --card-2: #f0f2f5;
+      --line: #d8dde6; --text: #1a2130; --muted: #616e82;
+      --accent: #0f7a6a; --accent-ink: #e8f5f3;
+      --ok: #1a6b3a; --bad: #8b1a1a; --warn: #7a5a00;
+    }
     * { box-sizing: border-box; }
-    body { margin: 0; font: 14.5px/1.45 ui-sans-serif, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); }
-    header { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); background: #10161e; }
+    body { margin: 0; font: 14.5px/1.45 ui-sans-serif, "Segoe UI", sans-serif; background: var(--bg); color: var(--text); min-height: 100vh; display: flex; flex-direction: column; }
+    header { display: flex; justify-content: space-between; gap: 16px; align-items: center; padding: 12px 18px; border-bottom: 1px solid var(--line); background: var(--rail); }
     .brand { display: flex; align-items: baseline; gap: 10px; }
     .brand strong { font-size: 16px; letter-spacing: .01em; }
     #version { color: var(--muted); }
     .pill { border: 1px solid var(--line); border-radius: 999px; padding: 3px 9px; color: var(--muted); font-size: 12px; }
-    .shell { display: grid; grid-template-columns: 272px 1fr; min-height: calc(100vh - 53px); }
+    .header-actions { display: flex; gap: 8px; align-items: center; }
+    .shell { display: grid; grid-template-columns: 272px 1fr; flex: 1; min-height: 0; }
     nav { background: var(--rail); border-right: 1px solid var(--line); padding: 12px; overflow: auto; }
     #command-search { width: 100%; margin-bottom: 8px; }
     nav h2 { margin: 14px 8px 4px; font-size: 11px; letter-spacing: .08em; text-transform: uppercase; color: var(--muted); }
-    nav button.cmd { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border: 0; border-left: 2px solid transparent; padding: 7px 10px; border-radius: 6px; cursor: pointer; }
+    nav button.cmd { display: block; width: 100%; text-align: left; background: transparent; color: var(--text); border: 0; border-left: 2px solid transparent; padding: 7px 10px; border-radius: 6px; cursor: pointer; position: relative; }
     nav button.cmd.active { background: var(--card); border-left-color: var(--accent); }
+    nav button.cmd.aria-focused { outline: 1px solid var(--accent); }
     nav button.cmd:hover { background: var(--card); }
-    section { padding: 16px 18px 28px; }
+    .fav-star { float: right; opacity: .4; cursor: pointer; }
+    .fav-star.on { opacity: 1; color: var(--warn); }
+    section { padding: 16px 18px 28px; overflow: auto; }
     .tabs { display: flex; gap: 8px; margin-bottom: 14px; }
     .tabs button, button.ghost { background: var(--card); color: var(--text); border: 1px solid var(--line); border-radius: 8px; padding: 7px 12px; cursor: pointer; }
     .tabs button.active { border-color: var(--accent); color: var(--accent); }
+    .view { opacity: 1; transform: none; transition: opacity .15s, transform .15s; }
+    .view.hidden { display: none; }
     .work, .results { display: grid; grid-template-columns: minmax(280px, 420px) minmax(0, 1fr); gap: 14px; align-items: start; }
     .card { background: var(--card); border: 1px solid var(--line); border-radius: 12px; padding: 14px; }
     h1 { margin: 0 0 4px; font-size: 22px; }
@@ -48,35 +62,92 @@
     .check { display: flex; gap: 8px; align-items: center; margin-top: 12px; color: var(--text); }
     .check input { width: auto; }
     button.run { background: var(--accent); color: var(--accent-ink); border: 0; border-radius: 8px; padding: 10px 16px; font-weight: 700; cursor: pointer; margin-top: 14px; }
-    button.run:disabled { opacity: .55; cursor: progress; }
     .outbar, .toolbar { display: flex; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; flex-wrap: wrap; }
     .toolbar > * { flex: 0 0 auto; }
     .toolbar input, .toolbar select { width: auto; min-width: 140px; }
-    pre { white-space: pre-wrap; background: #10161e; border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; margin: 0; font: 12.5px/1.45 ui-monospace, "Cascadia Mono", monospace; }
+    pre { white-space: pre-wrap; background: var(--card-2); border: 1px solid var(--line); border-radius: 10px; padding: 12px; min-height: 120px; margin: 0; font: 12.5px/1.45 ui-monospace, "Cascadia Mono", monospace; }
     #progress { min-height: 0; max-height: 140px; overflow: auto; margin-bottom: 8px; }
     #data { margin-top: 8px; }
     table { width: 100%; border-collapse: collapse; }
     th, td { text-align: left; border-bottom: 1px solid var(--line); padding: 7px 8px; vertical-align: top; }
     tr.pick { cursor: pointer; }
     tr.pick:hover, tr.selected { background: var(--card-2); }
-    .hidden { display: none; }
+    .hidden { display: none !important; }
     .ok { color: var(--ok); }
     .bad { color: var(--bad); }
     .warn { color: var(--warn); }
+    .table-card table { width: 100%; }
+    .badge { display: inline-block; padding: 2px 7px; border-radius: 999px; font-size: 11px; font-weight: 600; }
+    .badge-blue { background: #1e3a5f; color: #7ab8f5; }
+    .badge-green { background: #1a3a2a; color: #8ed0a8; }
+    .badge-red { background: #3a1a1a; color: #f0a3a3; }
+    .badge-grey { background: #2a2a2a; color: #93a0b2; }
+    .badge-yellow { background: #3a2e1a; color: #e7c27a; }
+    [data-theme="light"] .badge-blue { background: #d6e8fb; color: #1e4a7a; }
+    [data-theme="light"] .badge-green { background: #d8f0e0; color: #1a6b3a; }
+    [data-theme="light"] .badge-red { background: #f8d8d8; color: #8b1a1a; }
+    [data-theme="light"] .badge-grey { background: #e8eaee; color: #616e82; }
+    [data-theme="light"] .badge-yellow { background: #f5ecd0; color: #7a5a00; }
+    .job-panel { display: flex; flex-direction: column; margin-bottom: 14px; }
+    .job-list-header { display: flex; justify-content: space-between; align-items: center; margin-bottom: 8px; }
+    #job-list { overflow-y: auto; max-height: 220px; }
+    .job-row { display: flex; align-items: center; gap: 8px; padding: 6px 8px; border-radius: 6px; cursor: pointer; border: 1px solid transparent; }
+    .job-row:hover, .job-row.selected { background: var(--card-2); border-color: var(--line); }
+    .job-dot { width: 8px; height: 8px; border-radius: 50%; flex-shrink: 0; }
+    .dot-running { background: var(--warn); }
+    .dot-ok { background: var(--ok); }
+    .dot-bad { background: var(--bad); }
+    .dot-cancelled { background: var(--muted); }
+    .step { padding: 6px 10px; border-radius: 6px; cursor: pointer; font-size: 13px; color: var(--muted); }
+    .step:hover { background: var(--card); color: var(--text); }
+    .step.done { color: var(--ok); }
+    .step.running { color: var(--warn); }
+    .modal-backdrop { position: fixed; inset: 0; background: rgba(0,0,0,.6); z-index: 100; display: flex; align-items: center; justify-content: center; }
+    .modal-backdrop.top { align-items: flex-start; padding-top: 80px; }
+    .modal-card { width: 480px; max-width: 92vw; background: var(--card); border: 1px solid var(--line); border-radius: 14px; padding: 20px; }
+    #palette .modal-card { padding: 0; overflow: hidden; }
+    #palette-search { width: 100%; padding: 14px 16px; background: var(--card-2); border: 0; border-bottom: 1px solid var(--line); border-radius: 0; }
+    #palette-list { max-height: 360px; overflow-y: auto; padding: 8px; }
+    .palette-item { padding: 8px 10px; border-radius: 6px; cursor: pointer; }
+    .palette-item.active, .palette-item:hover { background: var(--card-2); }
+    #status-bar { position: sticky; bottom: 0; background: var(--rail); border-top: 1px solid var(--line); padding: 4px 18px; font-size: 11px; color: var(--muted); display: flex; gap: 16px; }
+    #toast-container { position: fixed; bottom: 40px; right: 16px; display: flex; flex-direction: column; gap: 8px; z-index: 200; }
+    .toast { background: var(--card); border: 1px solid var(--line); border-radius: 8px; padding: 10px 14px; font-size: 13px; box-shadow: 0 2px 8px rgba(0,0,0,.3); opacity: 1; transition: opacity .3s; }
+    .render-host { margin-top: 8px; }
+    .host-expand { cursor: pointer; }
+    .grid-2 { display: grid; grid-template-columns: 1fr 1fr; gap: 4px 12px; }
+    #lan-graph { width: 100%; height: 520px; border: 1px solid var(--line); border-radius: 10px; background: var(--card); }
+    #host-detail { margin-top: 10px; }
+    #menu-loading { color: var(--muted); padding: 8px; font-size: 13px; }
+    .pager { display: flex; gap: 8px; align-items: center; margin-top: 10px; flex-wrap: wrap; }
     @media (max-width: 900px) {
       .shell, .work, .results { grid-template-columns: 1fr; }
       nav { border-right: 0; border-bottom: 1px solid var(--line); }
+      .grid-2 { grid-template-columns: 1fr; }
     }
   </style>
 </head>
 <body>
   <header>
     <div class="brand"><strong>Atlas-Recon</strong><span id="version"></span></div>
-    <p class="pill">Loopback only · commands run on this machine</p>
+    <div class="header-actions">
+      <p class="pill">Loopback only · commands run on this machine</p>
+      <button id="theme-toggle" class="ghost" type="button" title="Toggle theme">🌙</button>
+      <button id="open-settings" class="ghost" type="button" title="Settings" style="padding:6px 10px">⚙</button>
+    </div>
   </header>
   <div class="shell">
     <nav>
       <input id="command-search" placeholder="Find a command" autocomplete="off">
+      <details id="lan-workflow">
+        <summary style="color:var(--accent);font-size:12px;cursor:pointer;padding:6px 8px">LAN Workflow</summary>
+        <div id="stepper" style="padding:4px 8px 8px">
+          <div class="step" data-step="discover">① Discover</div>
+          <div class="step" data-step="crawl">② Crawl</div>
+          <div class="step" data-step="map">③ Map</div>
+        </div>
+      </details>
+      <div id="menu-loading">Loading commands…</div>
       <div id="menu"></div>
     </nav>
     <section>
@@ -85,40 +156,72 @@
         <button id="tab-results" type="button">Results</button>
         <button id="tab-map" type="button">LAN map</button>
       </div>
-      <div id="view-run">
+      <div id="view-run" class="view">
         <div class="work">
           <form id="form" class="card">
             <h1 id="title">Scan</h1>
             <p id="desc" class="muted"></p>
+            <details id="recent" style="margin-bottom:8px">
+              <summary style="color:var(--muted);font-size:12px;cursor:pointer">Recent</summary>
+              <div id="recent-list"></div>
+            </details>
             <div id="fields"></div>
             <p><button class="run" type="submit">Run</button></p>
             <p id="status" class="muted"></p>
           </form>
-          <div class="card">
-            <div class="outbar">
-              <strong id="run-state">Ready</strong>
-              <button id="copy" class="ghost" type="button">Copy</button>
+          <div>
+            <div class="job-panel card">
+              <div class="job-list-header">
+                <strong>Jobs</strong>
+                <button id="new-job" class="ghost" type="button">+ New</button>
+              </div>
+              <div id="job-list"></div>
             </div>
-            <pre id="progress" class="hidden"></pre>
-            <pre id="output">Choose a command. The form shows only that command’s inputs. Put one target per line to run several.</pre>
-            <pre id="data" class="hidden"></pre>
+            <div class="card" id="job-output-panel">
+              <div class="outbar">
+                <strong id="run-state">Ready</strong>
+                <div style="display:flex;gap:6px">
+                  <button id="raw-toggle" class="ghost" type="button">Raw</button>
+                  <button id="copy" class="ghost" type="button">Copy</button>
+                  <button id="download-json" class="ghost" type="button">JSON</button>
+                  <button id="download-csv" class="ghost" type="button">CSV</button>
+                </div>
+              </div>
+              <pre id="progress" class="hidden"></pre>
+              <div id="structured" class="render-host hidden"></div>
+              <pre id="output">Choose a command. The form shows only that command’s inputs. Put one target per line to run several.</pre>
+              <pre id="data" class="hidden"></pre>
+            </div>
           </div>
         </div>
       </div>
-      <div id="view-results" class="hidden">
+      <div id="view-results" class="view hidden">
         <div class="toolbar">
           <select id="result-filter"><option value="">All stored results</option></select>
+          <input id="result-search" placeholder="Search results" style="min-width:180px">
           <input id="older-than" placeholder="Prune older than 30d">
           <button id="prune" class="ghost" type="button">Prune</button>
           <button id="clear-results" class="ghost" type="button">Clear all</button>
+          <button id="export-results" class="ghost" type="button">Export</button>
         </div>
         <div class="results">
-          <div id="result-table" class="card"></div>
+          <div>
+            <div id="result-table" class="card"></div>
+            <div class="pager">
+              <button id="result-prev" class="ghost" type="button">Previous</button>
+              <span id="result-page-info" class="muted">0 of 0 results</span>
+              <button id="result-next" class="ghost" type="button">Next</button>
+            </div>
+          </div>
           <pre id="result-detail">Select a stored result.</pre>
         </div>
       </div>
-      <div id="view-map" class="hidden">
-        <div class="toolbar">
+      <div id="view-map" class="view hidden">
+        <div class="tabs">
+          <button id="tab-map-graph" class="active" type="button">Graph</button>
+          <button id="tab-map-text" type="button">Text</button>
+        </div>
+        <div id="map-toolbar" class="toolbar hidden">
           <label for="map-format">Format</label>
           <select id="map-format">
             <option value="markdown">Markdown</option>
@@ -126,10 +229,63 @@
             <option value="dot">DOT</option>
           </select>
         </div>
-        <pre id="map">Loading map…</pre>
+        <svg id="lan-graph"></svg>
+        <div id="host-detail" class="card hidden"></div>
+        <pre id="map" class="hidden">Loading map…</pre>
       </div>
     </section>
   </div>
+  <footer id="status-bar">
+    <span id="sb-records">0 results stored</span>
+    <span id="sb-last-run"></span>
+    <span id="sb-version"></span>
+  </footer>
+  <div id="toast-container"></div>
+
+  <div id="settings-modal" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:16px">
+        <strong style="font-size:16px">Settings</strong>
+        <button id="close-settings" class="ghost" type="button">✕</button>
+      </div>
+      <div id="settings-body"></div>
+      <div style="margin-top:16px;display:flex;gap:8px;justify-content:flex-end">
+        <button id="save-settings" class="run" type="button" style="margin-top:0">Save</button>
+      </div>
+      <p id="settings-status" class="muted" style="margin-top:8px;font-size:12px"></p>
+      <p class="muted" style="margin-top:8px;font-size:12px">API keys are stored in your browser and are not written to the config file.</p>
+    </div>
+  </div>
+
+  <div id="palette" class="modal-backdrop top hidden">
+    <div class="modal-card">
+      <input id="palette-search" placeholder="Type a command…" autocomplete="off">
+      <div id="palette-list"></div>
+    </div>
+  </div>
+
+  <div id="shortcut-help" class="modal-backdrop hidden">
+    <div class="modal-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:12px">
+        <strong>Keyboard shortcuts</strong>
+        <button id="close-help" class="ghost" type="button">✕</button>
+      </div>
+      <table>
+        <tr><td>/</td><td>Focus command search</td></tr>
+        <tr><td>↑ / ↓</td><td>Navigate commands</td></tr>
+        <tr><td>Enter</td><td>Select focused command</td></tr>
+        <tr><td>Ctrl+Enter</td><td>Submit form</td></tr>
+        <tr><td>Ctrl+K</td><td>Command palette</td></tr>
+        <tr><td>1 / 2 / 3</td><td>Run / Results / Map tabs</td></tr>
+        <tr><td>Ctrl+Shift+C</td><td>Copy output</td></tr>
+        <tr><td>Ctrl+Shift+E</td><td>Export current result</td></tr>
+        <tr><td>?</td><td>Show this help</td></tr>
+        <tr><td>Escape</td><td>Close modals</td></tr>
+      </table>
+    </div>
+  </div>
+
+  <script src="/d3.min.js"></script>
   <script>
     const menu = document.querySelector("#menu");
     const form = document.querySelector("#form");
@@ -137,12 +293,24 @@
     const output = document.querySelector("#output");
     const dataView = document.querySelector("#data");
     const progressView = document.querySelector("#progress");
+    const structured = document.querySelector("#structured");
     const status = document.querySelector("#status");
     const runState = document.querySelector("#run-state");
     const values = {};
     let current = null;
     let commands = [];
-    let running = false;
+    let jobs = [];
+    let selectedJobId = null;
+    let showRaw = false;
+    let focusedCmdIndex = -1;
+    let resultOffset = 0;
+    const resultLimit = 50;
+    let resultTotal = 0;
+    let resultSort = "started_at";
+    let resultDir = "desc";
+    let lastMapScan = null;
+    let paletteIndex = 0;
+    let searchTimer = null;
 
     const specs = {
       target: { label: "Targets", key: "target", area: true, hint: "One target per line" },
@@ -155,8 +323,8 @@
       cidr: { label: "CIDR", key: "cidr", placeholder: "192.168.1.0/24" },
       local: { label: "Use local network interfaces", key: "local", check: true },
       depth: { label: "Crawl depth", key: "depth", number: true, placeholder: "1" },
-      max_pages: { label: "Max pages", key: "max_pages", number: true, placeholder: "50" },
-      max_hosts: { label: "Max hosts", key: "max_hosts", number: true, placeholder: "64" },
+      max_pages: { label: "Max pages", key: "max_pages", number: true, placeholder: "500" },
+      max_hosts: { label: "Max hosts", key: "max_hosts", number: true, placeholder: "256" },
       inspect: { label: "Inspect HTTP services", key: "inspect", check: true },
       format: { label: "Map format", key: "format", select: [["markdown", "Markdown"], ["json", "JSON"], ["dot", "DOT"]] },
       radius: { label: "Radius (km)", key: "radius", number: true, placeholder: "25" },
@@ -170,6 +338,46 @@
       allow_external: { label: "Allow links outside the LAN", key: "allow_external", check: true }
     };
 
+    function uuid() {
+      return crypto.randomUUID ? crypto.randomUUID() : String(Date.now()) + Math.random().toString(16).slice(2);
+    }
+
+    function showToast(message, type) {
+      const toast = document.createElement("div");
+      toast.className = "toast";
+      let color = "var(--ok)";
+      if (type === "bad") color = "var(--bad)";
+      else if (type === "warn") color = "var(--warn)";
+      toast.style.color = color;
+      toast.textContent = message;
+      document.querySelector("#toast-container").appendChild(toast);
+      setTimeout(() => { toast.style.opacity = "0"; setTimeout(() => toast.remove(), 300); }, 3000);
+    }
+
+    function favorites() {
+      try { return JSON.parse(localStorage.getItem("favorites") || "[]"); } catch { return []; }
+    }
+    function setFavorites(list) {
+      localStorage.setItem("favorites", JSON.stringify(list));
+    }
+    function toggleFavorite(name) {
+      const list = favorites();
+      const i = list.indexOf(name);
+      if (i >= 0) list.splice(i, 1); else list.push(name);
+      setFavorites(list);
+      renderMenu();
+    }
+
+    function readHistory() {
+      try { return JSON.parse(localStorage.getItem("history") || "[]"); } catch { return []; }
+    }
+    function saveHistory(job) {
+      const history = readHistory();
+      history.unshift({ command: job.command, target: job.target, snapshot: job.formSnapshot, timestamp: Date.now() });
+      if (history.length > 50) history.pop();
+      localStorage.setItem("history", JSON.stringify(history));
+    }
+
     function show(name) {
       for (const id of ["run", "results", "map"]) {
         document.querySelector("#view-" + id).classList.toggle("hidden", id !== name);
@@ -182,10 +390,15 @@
     document.querySelector("#tab-results").onclick = () => show("results");
     document.querySelector("#tab-map").onclick = () => show("map");
 
-    function remember() {
+    function formValues() {
+      const snap = {};
       for (const input of fields.querySelectorAll("[data-field]")) {
-        values[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
+        snap[input.dataset.field] = input.type === "checkbox" ? input.checked : input.value;
       }
+      return snap;
+    }
+    function remember() {
+      Object.assign(values, formValues());
     }
 
     function addControl(spec, cmd) {
@@ -232,6 +445,33 @@
       fields.append(label, input);
     }
 
+    function renderRecent(cmd) {
+      const list = document.querySelector("#recent-list");
+      list.replaceChildren();
+      const history = readHistory().filter(h => h.command === cmd.name).slice(0, 5);
+      if (!history.length) {
+        list.textContent = "No recent runs.";
+        return;
+      }
+      for (const entry of history) {
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ghost";
+        btn.style.cssText = "display:block;width:100%;text-align:left;margin:4px 0";
+        const when = new Date(entry.timestamp).toLocaleString();
+        btn.textContent = (entry.target || "(no target)") + " · " + when;
+        btn.onclick = () => {
+          if (entry.snapshot) Object.assign(values, entry.snapshot);
+          select(cmd);
+          if (entry.target) {
+            const target = fields.querySelector('[data-field="target"]');
+            if (target) target.value = entry.target;
+          }
+        };
+        list.appendChild(btn);
+      }
+    }
+
     function select(cmd) {
       remember();
       current = cmd;
@@ -244,29 +484,41 @@
       for (const button of menu.querySelectorAll("button.cmd")) {
         button.classList.toggle("active", button.dataset.name === cmd.name);
       }
+      renderRecent(cmd);
       show("run");
+    }
+
+    function cmdMatches(cmd, query) {
+      return !query || cmd.name.includes(query) || (cmd.group || "").toLowerCase().includes(query);
+    }
+
+    function visibleCommands() {
+      const query = document.querySelector("#command-search").value.trim().toLowerCase();
+      return commands.filter(cmd => cmdMatches(cmd, query));
     }
 
     function renderMenu() {
       const query = document.querySelector("#command-search").value.trim().toLowerCase();
       menu.replaceChildren();
+      document.querySelector("#menu-loading").classList.add("hidden");
+      const favs = favorites();
+      const favCmds = commands.filter(c => favs.includes(c.name) && cmdMatches(c, query));
+      if (favCmds.length) {
+        const heading = document.createElement("h2");
+        heading.textContent = "Favorites";
+        menu.appendChild(heading);
+        for (const cmd of favCmds) appendCmdButton(cmd, true);
+      }
       let group = "";
       for (const cmd of commands) {
-        if (query && !cmd.name.includes(query) && !(cmd.group || "").toLowerCase().includes(query)) continue;
+        if (!cmdMatches(cmd, query)) continue;
         if (cmd.group !== group) {
           group = cmd.group || "Commands";
           const heading = document.createElement("h2");
           heading.textContent = group;
           menu.appendChild(heading);
         }
-        const button = document.createElement("button");
-        button.type = "button";
-        button.className = "cmd";
-        button.textContent = cmd.name;
-        button.dataset.name = cmd.name;
-        button.onclick = () => select(cmd);
-        menu.appendChild(button);
-        if (current && current.name === cmd.name) button.classList.add("active");
+        appendCmdButton(cmd, favs.includes(cmd.name));
       }
       const filter = document.querySelector("#result-filter");
       const selected = filter.value;
@@ -282,6 +534,46 @@
         filter.appendChild(option);
       }
       filter.value = selected;
+      highlightFocusedCmd();
+    }
+
+    function appendCmdButton(cmd, fav) {
+      const button = document.createElement("button");
+      button.type = "button";
+      button.className = "cmd";
+      button.dataset.name = cmd.name;
+      const label = document.createElement("span");
+      label.textContent = cmd.name;
+      const star = document.createElement("span");
+      star.className = "fav-star" + (fav ? " on" : "");
+      star.textContent = "★";
+      star.title = "Favorite";
+      star.onclick = (e) => { e.stopPropagation(); toggleFavorite(cmd.name); };
+      button.append(label, star);
+      button.onclick = () => select(cmd);
+      menu.appendChild(button);
+      if (current && current.name === cmd.name) button.classList.add("active");
+    }
+
+    function highlightFocusedCmd() {
+      const visible = visibleCommands();
+      const buttons = [...menu.querySelectorAll("button.cmd")];
+      for (const btn of buttons) btn.classList.remove("aria-focused");
+      if (focusedCmdIndex < 0 || focusedCmdIndex >= visible.length) return;
+      const name = visible[focusedCmdIndex].name;
+      const btn = buttons.find(b => b.dataset.name === name);
+      if (btn) {
+        btn.classList.add("aria-focused");
+        btn.scrollIntoView({ block: "nearest" });
+      }
+    }
+
+    function moveFocusedCmd(delta) {
+      const visible = visibleCommands();
+      if (!visible.length) return;
+      if (focusedCmdIndex < 0) focusedCmdIndex = 0;
+      else focusedCmdIndex = Math.max(0, Math.min(visible.length - 1, focusedCmdIndex + delta));
+      highlightFocusedCmd();
     }
 
     async function loadCommands() {
@@ -290,8 +582,14 @@
       select(commands[0]);
       const version = await (await fetch("/api/version")).json();
       document.querySelector("#version").textContent = version.line || version.version || "";
+      document.querySelector("#sb-version").textContent = version.line || version.version || "";
+      refreshRecordCount();
     }
-    document.querySelector("#command-search").oninput = () => renderMenu();
+    document.querySelector("#command-search").oninput = () => { focusedCmdIndex = -1; renderMenu(); };
+
+    function snapshotForm() {
+      return formValues();
+    }
 
     function bodyFromForm(target) {
       const body = { command: current.name };
@@ -302,6 +600,10 @@
         else if (input.inputMode === "numeric") body[key] = Math.trunc(Number(input.value || 0)) || 0;
         else body[key] = input.value.trim();
       }
+      const lsTimeout = localStorage.getItem("setting_timeout_sec");
+      if (lsTimeout && !body.timeout_sec) body.timeout_sec = Number(lsTimeout);
+      const nasaKey = localStorage.getItem("setting_nasa_key");
+      if (nasaKey && body.command === "geo" && !body.nasa_key) body.nasa_key = nasaKey;
       return body;
     }
 
@@ -312,30 +614,431 @@
       return lines.length ? lines : [""];
     }
 
-    function handleEvent(event, payload) {
-      if (event === "progress") {
-        progressView.classList.remove("hidden");
-        progressView.textContent += (progressView.textContent ? "\n" : "") + payload.line;
-        progressView.scrollTop = progressView.scrollHeight;
+    function escapeHtml(s) {
+      return String(s ?? "")
+        .replace(/&/g, "&amp;")
+        .replace(/</g, "&lt;")
+        .replace(/>/g, "&gt;")
+        .replace(/"/g, "&quot;")
+        .replace(/'/g, "&#39;");
+    }
+
+    function safeHref(url) {
+      const raw = String(url ?? "").trim();
+      if (!raw) return "";
+      try {
+        const u = new URL(raw);
+        if (u.protocol === "http:" || u.protocol === "https:") return u.href;
+      } catch {}
+      return "";
+    }
+
+    function makeTable(headers, rows) {
+      const wrap = document.createElement("div");
+      wrap.className = "table-card";
+      const table = document.createElement("table");
+      const head = document.createElement("tr");
+      for (const h of headers) {
+        const th = document.createElement("th");
+        th.textContent = h;
+        head.appendChild(th);
+      }
+      table.appendChild(head);
+      for (const row of rows) {
+        const tr = document.createElement("tr");
+        for (const cell of row) {
+          const td = document.createElement("td");
+          if (cell instanceof Node) td.appendChild(cell);
+          else td.textContent = String(cell ?? "");
+          tr.appendChild(td);
+        }
+        table.appendChild(tr);
+      }
+      wrap.appendChild(table);
+      return wrap;
+    }
+
+    function badge(text, cls) {
+      const span = document.createElement("span");
+      span.className = "badge " + cls;
+      span.textContent = String(text ?? "");
+      return span;
+    }
+
+    function dnsTypeBadge(type) {
+      const t = (type || "").toUpperCase();
+      if (t === "A" || t === "AAAA") return badge(t, "badge-blue");
+      if (t === "MX" || t === "NS") return badge(t, "badge-green");
+      if (t === "TXT" || t === "PTR") return badge(t, "badge-grey");
+      if (t === "CNAME") return badge(t, "badge-yellow");
+      return badge(t || "?", "badge-grey");
+    }
+
+    function statusBadge(code) {
+      const n = Number(code) || 0;
+      if (n >= 200 && n < 300) return badge(String(n), "badge-green");
+      if (n >= 300 && n < 400) return badge(String(n), "badge-yellow");
+      if (n >= 400) return badge(String(n), "badge-red");
+      return badge(String(code || "-"), "badge-grey");
+    }
+
+    const renderers = {
+      scan(data) {
+        const ports = data.ports || [];
+        const open = ports.filter(p => p.state === "open");
+        const el = document.createElement("div");
+        const summary = document.createElement("p");
+        summary.textContent = `${open.length} open of ${ports.length} scanned`;
+        el.appendChild(summary);
+        el.appendChild(makeTable(["Port", "Service", "Banner"], open.map(p => [
+          String(p.port), p.service || "", p.banner || ""
+        ])));
+        return el;
+      },
+      dns(data) {
+        const records = data.records || [];
+        const el = document.createElement("div");
+        el.appendChild(makeTable(["Type", "Name", "Value", "TTL"], records.map(r => [
+          dnsTypeBadge(r.type), r.name || "", r.value || "", String(r.ttl ?? "")
+        ])));
+        return el;
+      },
+      web(data) {
+        const el = document.createElement("div");
+        const head = document.createElement("p");
+        head.appendChild(statusBadge(data.status_code));
+        head.append(" ");
+        head.append(document.createTextNode(data.title || data.final_url || data.url || ""));
+        el.appendChild(head);
+        const chain = document.createElement("p");
+        chain.className = "muted";
+        chain.textContent = (data.redirect_chain || []).join(" → ") || data.url || "";
+        el.appendChild(chain);
+        if (data.tls) {
+          const tls = document.createElement("p");
+          tls.className = "muted";
+          tls.textContent = `TLS subject: ${data.tls.subject || ""} · issuer: ${data.tls.issuer || ""} · expires: ${data.tls.not_after || ""}`;
+          el.appendChild(tls);
+        }
+        return el;
+      },
+      recon(data) {
+        const subs = data.subdomains || [];
+        const el = document.createElement("div");
+        const btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "ghost";
+        btn.textContent = "Copy all (" + subs.length + ")";
+        btn.onclick = async () => { await navigator.clipboard.writeText(subs.join("\n")); showToast("Copied to clipboard"); };
+        el.appendChild(btn);
+        const grid = document.createElement("div");
+        grid.className = "grid-2";
+        grid.style.marginTop = "8px";
+        for (const s of subs) {
+          const span = document.createElement("div");
+          span.textContent = s;
+          grid.appendChild(span);
+        }
+        el.appendChild(grid);
+        return el;
+      },
+      phone(data) {
+        const el = document.createElement("div");
+        const title = document.createElement("p");
+        const strong = document.createElement("strong");
+        strong.textContent = data.international || data.e164 || data.input || "";
+        title.appendChild(strong);
+        el.appendChild(title);
+        const meta = document.createElement("p");
+        meta.append(document.createTextNode(`${data.region_code || ""} · +${data.calling_code || ""} · `));
+        meta.appendChild(badge(data.line_type || "unknown", "badge-blue"));
+        if (data.carrier) meta.append(document.createTextNode(" · " + data.carrier));
+        el.appendChild(meta);
+        const links = document.createElement("p");
+        const entries = Object.entries({ ...(data.dorks || {}), ...(data.social_links || {}) });
+        entries.forEach(([k, v], i) => {
+          if (i) links.append(document.createTextNode(" · "));
+          const href = safeHref(v);
+          if (!href) {
+            links.append(document.createTextNode(k));
+            return;
+          }
+          const a = document.createElement("a");
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = k;
+          links.appendChild(a);
+        });
+        el.appendChild(links);
+        return el;
+      },
+      geo(data) {
+        const el = document.createElement("div");
+        const addr = document.createElement("p");
+        addr.textContent = data.address || data.query || "";
+        el.appendChild(addr);
+        const conf = (data.accuracy && data.accuracy.confidence) || "";
+        const coords = document.createElement("p");
+        coords.append(document.createTextNode(`${Number(data.lat || 0).toFixed(6)}, ${Number(data.lon || 0).toFixed(6)} `));
+        coords.appendChild(badge(conf || "n/a", "badge-green"));
+        el.appendChild(coords);
+        const links = document.createElement("p");
+        const entries = Object.entries(data.links || {});
+        entries.forEach(([k, v], i) => {
+          if (i) links.append(document.createTextNode(" · "));
+          const href = safeHref(v);
+          if (!href) {
+            links.append(document.createTextNode(k));
+            return;
+          }
+          const a = document.createElement("a");
+          a.href = href;
+          a.target = "_blank";
+          a.rel = "noopener";
+          a.textContent = k;
+          links.appendChild(a);
+        });
+        if (data.nasa) {
+          if (entries.length) links.append(document.createTextNode(" · "));
+          const href = safeHref(data.nasa);
+          if (href) {
+            const a = document.createElement("a");
+            a.href = href;
+            a.target = "_blank";
+            a.rel = "noopener";
+            a.textContent = "NASA";
+            links.appendChild(a);
+          } else {
+            links.append(document.createTextNode("NASA"));
+          }
+        }
+        el.appendChild(links);
+        return el;
+      },
+      flight(data) {
+        const flights = data.flights || [];
+        const el = document.createElement("div");
+        const summary = document.createElement("p");
+        summary.className = "muted";
+        summary.textContent = `${data.address || data.query || ""} · radius ${data.radius_km || data.radius || "?"} km`;
+        el.appendChild(summary);
+        el.appendChild(makeTable(["Callsign", "ICAO", "Country", "Coordinates", "Velocity"], flights.map(f => [
+          f.callsign || "", f.icao || "", f.country || "",
+          `${Number(f.latitude || 0).toFixed(3)}, ${Number(f.longitude || 0).toFixed(3)}`,
+          f.velocity_mps != null ? Math.round(f.velocity_mps * 3.6) + " km/h" : ""
+        ])));
+        return el;
+      },
+      osint(data) {
+        const el = document.createElement("div");
+        const heading = document.createElement("h3");
+        heading.style.cssText = "margin:0 0 6px;font-size:14px";
+        heading.textContent = "Certificates / Subdomains";
+        el.appendChild(heading);
+        const subs = data.subdomains || [];
+        el.appendChild(makeTable(["Hostname"], subs.slice(0, 100).map(s => [s])));
+        const whois = document.createElement("pre");
+        whois.textContent = data.whois || data.whois_error || "No WHOIS.";
+        whois.style.minHeight = "60px";
+        whois.style.marginTop = "10px";
+        el.appendChild(whois);
+        if (data.dns) {
+          const rows = [];
+          for (const [name, vals] of Object.entries(data.dns)) {
+            rows.push([name, (vals || []).join(", ")]);
+          }
+          const dnsHeading = document.createElement("h3");
+          dnsHeading.textContent = "Domains / DNS";
+          el.appendChild(dnsHeading);
+          el.appendChild(makeTable(["Host", "Addresses"], rows));
+        }
+        return el;
+      },
+      "lan discover"(data) {
+        const hosts = data.hosts || [];
+        const el = document.createElement("div");
+        for (const host of hosts) {
+          const row = document.createElement("details");
+          row.className = "host-expand";
+          const ports = host.ports || [];
+          const open = ports.filter(p => p.state === "open" || typeof p === "number");
+          const summary = document.createElement("summary");
+          summary.textContent = `${host.ip} · ${open.length} open ports`;
+          row.appendChild(summary);
+          const portRows = ports.map(p => {
+            if (typeof p === "number") return [String(p), "", badge("open", "badge-green")];
+            return [String(p.port), p.service || "", badge(p.state || "", p.state === "open" ? "badge-green" : "badge-grey")];
+          });
+          row.appendChild(makeTable(["Port", "Service", "State"], portRows));
+          el.appendChild(row);
+        }
+        return el;
+      },
+      "lan crawl"(data) {
+        const pages = data.pages || [];
+        const el = document.createElement("div");
+        el.appendChild(makeTable(["URL", "Status", "Title", "Depth"], pages.map(p => [
+          (p.url || "").slice(0, 80),
+          statusBadge(p.status_code || p.status),
+          p.title || "",
+          String(p.depth ?? "")
+        ])));
+        return el;
+      }
+    };
+
+    function applyRenderer(job) {
+      structured.replaceChildren();
+      structured.classList.add("hidden");
+      output.classList.toggle("hidden", false);
+      dataView.classList.add("hidden");
+      if (!job || !job.data || showRaw) {
+        if (job && job.data && showRaw) {
+          dataView.textContent = JSON.stringify(job.data, null, 2);
+          dataView.classList.remove("hidden");
+        }
         return;
       }
-      if (event !== "result") return;
-      const block = payload.text || payload.error || "No output.";
-      output.textContent += (output.textContent && output.textContent !== "Running…" ? "\n" : "") + block;
-      if (output.textContent.startsWith("Running…")) output.textContent = block;
-      if (payload.data) {
-        const pretty = JSON.stringify(payload.data, null, 2);
-        dataView.textContent = dataView.textContent ? dataView.textContent + "\n" + pretty : pretty;
+      const fn = renderers[job.command];
+      if (!fn) {
+        dataView.textContent = JSON.stringify(job.data, null, 2);
         dataView.classList.remove("hidden");
+        return;
       }
-      if (payload.error) {
-        runState.textContent = "Failed";
-        runState.className = "bad";
-        status.textContent = payload.error;
+      const node = fn(job.data);
+      if (!node) {
+        dataView.textContent = JSON.stringify(job.data, null, 2);
+        dataView.classList.remove("hidden");
+        return;
+      }
+      structured.appendChild(node);
+      structured.classList.remove("hidden");
+      output.classList.add("hidden");
+    }
+
+    function age(job) {
+      const ms = Date.now() - job.startedAt;
+      if (job.status === "running") return Math.round(ms / 1000) + "s";
+      if (ms < 60000) return Math.round(ms / 1000) + "s ago";
+      return Math.round(ms / 60000) + "m ago";
+    }
+
+    function dotClass(status) {
+      if (status === "running") return "running";
+      if (status === "ok" || status === "success") return "ok";
+      if (status === "cancelled") return "cancelled";
+      return "bad";
+    }
+
+    function renderJobList() {
+      const list = document.querySelector("#job-list");
+      list.replaceChildren();
+      for (const job of jobs) {
+        list.appendChild(renderJobRow(job));
       }
     }
 
-    async function runOne(body) {
+    function renderJobRow(job) {
+      const row = document.createElement("div");
+      row.className = "job-row" + (job.clientId === selectedJobId ? " selected" : "");
+      row.dataset.cid = job.clientId;
+      const label = `${job.command}${job.target ? " " + job.target.split("\n")[0] : ""}`;
+      const dot = document.createElement("div");
+      dot.className = "job-dot dot-" + dotClass(job.status);
+      const name = document.createElement("span");
+      name.style.cssText = "flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap";
+      name.title = label;
+      name.textContent = label;
+      const when = document.createElement("span");
+      when.className = "muted";
+      when.style.fontSize = "11px";
+      when.textContent = age(job);
+      const action = document.createElement("button");
+      action.type = "button";
+      action.className = "ghost";
+      if (job.status === "running") {
+        action.dataset.cancel = job.id || "";
+        action.textContent = "Cancel";
+      } else {
+        action.dataset.rerun = job.clientId;
+        action.textContent = "Re-run";
+      }
+      row.append(dot, name, when, action);
+      row.onclick = (e) => {
+        const cancel = e.target.closest("[data-cancel]");
+        const rerun = e.target.closest("[data-rerun]");
+        if (cancel) { e.stopPropagation(); cancelJob(cancel.dataset.cancel); return; }
+        if (rerun) { e.stopPropagation(); rerunJob(rerun.dataset.rerun); return; }
+        selectJob(job.clientId);
+      };
+      return row;
+    }
+
+    function selectJob(clientId) {
+      selectedJobId = clientId;
+      renderJobList();
+      const job = jobs.find(j => j.clientId === clientId);
+      if (!job) {
+        runState.textContent = "Ready";
+        runState.className = "";
+        progressView.textContent = "";
+        progressView.classList.add("hidden");
+        output.textContent = "Choose a command. The form shows only that command’s inputs. Put one target per line to run several.";
+        output.classList.remove("hidden");
+        structured.replaceChildren();
+        structured.classList.add("hidden");
+        dataView.classList.add("hidden");
+        status.textContent = "";
+        return;
+      }
+      progressView.textContent = job.progressLines.join("\n");
+      progressView.classList.toggle("hidden", !job.progressLines.length);
+      output.textContent = job.text || "";
+      runState.textContent = job.status === "running" ? "Running" : job.status === "ok" ? "Finished" : job.status === "cancelled" ? "Cancelled" : "Failed";
+      runState.className = job.status === "running" ? "warn" : job.status === "ok" ? "ok" : job.status === "cancelled" ? "muted" : "bad";
+      status.textContent = job.error || "";
+      applyRenderer(job);
+    }
+
+    async function cancelJob(id) {
+      if (!id) return;
+      const resp = await fetch("/api/run/cancel/" + encodeURIComponent(id), { method: "POST" });
+      if (resp.ok) {
+        const job = jobs.find(j => j.id === id);
+        if (job) { job.status = "cancelled"; renderJobList(); if (selectedJobId === job.clientId) selectJob(job.clientId); }
+        showToast("Job cancelled", "warn");
+      }
+    }
+
+    function rerunJob(clientId) {
+      const job = jobs.find(j => j.clientId === clientId);
+      if (!job) return;
+      const cmd = commands.find(c => c.name === job.command);
+      if (!cmd) return;
+      if (job.formSnapshot) Object.assign(values, job.formSnapshot);
+      select(cmd);
+      if (job.target) {
+        const target = fields.querySelector('[data-field="target"]');
+        if (target) target.value = job.target;
+      }
+      form.requestSubmit();
+    }
+
+    document.querySelector("#new-job").onclick = () => {
+      selectJob(null);
+      const target = fields.querySelector('[data-field="target"]');
+      if (target) target.focus();
+    };
+
+    document.querySelector("#raw-toggle").onclick = () => {
+      showRaw = !showRaw;
+      document.querySelector("#raw-toggle").textContent = showRaw ? "Pretty" : "Raw";
+      const job = jobs.find(j => j.clientId === selectedJobId);
+      if (job) applyRenderer(job);
+    };
+
+    async function runOne(body, job) {
       const response = await fetch("/api/run?stream=1", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
@@ -365,63 +1068,163 @@
           }
           if (!data) continue;
           const payload = JSON.parse(data);
-          handleEvent(event, payload);
-          if (event === "result") sawResult = true;
+          if (event === "job") {
+            job.id = payload.id;
+            renderJobList();
+            continue;
+          }
+          if (event === "progress") {
+            job.progressLines.push(payload.line);
+            if (selectedJobId === job.clientId) {
+              progressView.classList.remove("hidden");
+              progressView.textContent = job.progressLines.join("\n");
+              progressView.scrollTop = progressView.scrollHeight;
+            }
+            continue;
+          }
+          if (event !== "result") continue;
+          sawResult = true;
+          job.text = (job.text ? job.text + "\n" : "") + (payload.text || payload.error || "No output.");
+          job.data = payload.data || job.data;
+          job.error = payload.error || "";
+          if (payload.status === "cancelled") job.status = "cancelled";
+          else if (payload.error || payload.status === "failed") job.status = "failed";
+          else job.status = "ok";
+          if (selectedJobId === job.clientId) selectJob(job.clientId);
         }
       }
       if (!sawResult) throw new Error("The run ended without a result.");
     }
 
-    function setBusy(busy) {
-      form.querySelector("button.run").disabled = busy;
-      for (const control of document.querySelectorAll("#fields input, #fields select, #fields textarea, #menu button, #command-search")) {
-        control.disabled = busy;
+    function trimJobs() {
+      while (jobs.length > 20) {
+        const idx = jobs.map((j, i) => ({ j, i })).filter(x => x.j.status !== "running").map(x => x.i).pop();
+        if (idx == null) break;
+        jobs.splice(idx, 1);
       }
     }
 
     form.onsubmit = async (event) => {
       event.preventDefault();
-      if (running || !current) return;
-      running = true;
-      setBusy(true);
-      runState.textContent = "Running";
-      runState.className = "warn";
-      status.textContent = "Running " + current.name + "…";
-      output.textContent = "";
-      dataView.textContent = "";
-      dataView.classList.add("hidden");
-      progressView.textContent = "";
-      progressView.classList.remove("hidden");
-      const jobs = targetsFromForm().map((target) => bodyFromForm(target));
-      const started = performance.now();
-      let failed = false;
-      try {
-        for (const body of jobs) {
-          if (body.target) output.textContent += (output.textContent ? "\n" : "") + "--- " + body.target + " ---\n";
-          await runOne(body);
-          if (runState.className === "bad") failed = true;
+      if (!current) return;
+      const targets = targetsFromForm();
+      const snap = snapshotForm();
+      for (const target of targets) {
+        const job = {
+          id: null,
+          clientId: uuid(),
+          command: current.name,
+          target,
+          status: "running",
+          startedAt: Date.now(),
+          progressLines: [],
+          text: "",
+          data: null,
+          error: "",
+          formSnapshot: { ...snap }
+        };
+        jobs.unshift(job);
+        trimJobs();
+        selectedJobId = job.clientId;
+        renderJobList();
+        selectJob(job.clientId);
+        const body = bodyFromForm(target);
+        try {
+          await runOne(body, job);
+          if (job.status === "running") job.status = "ok";
+          saveHistory(job);
+          showToast(job.command + (job.status === "ok" ? " finished" : job.status === "cancelled" ? " cancelled" : " failed"), job.status === "ok" ? "ok" : "bad");
+          document.querySelector("#sb-last-run").textContent = "Last run: " + new Date().toLocaleTimeString();
+          if (job.command === "lan discover" || job.command === "lan crawl") {
+            updateLanStepper(job);
+            await loadMap();
+          }
+          refreshRecordCount();
+        } catch (err) {
+          job.status = "failed";
+          job.error = String(err);
+          job.text += (job.text ? "\n" : "") + String(err);
+          showToast(job.command + " failed", "bad");
         }
-        const seconds = ((performance.now() - started) / 1000).toFixed(1);
-        if (!failed) {
-          runState.textContent = "Finished";
-          runState.className = "ok";
-          status.textContent = "Finished in " + seconds + "s";
-        }
-      } catch (err) {
-        runState.textContent = "Failed";
-        runState.className = "bad";
-        output.textContent += String(err);
-        status.textContent = String(err);
-      } finally {
-        running = false;
-        setBusy(false);
+        renderJobList();
+        if (selectedJobId === job.clientId) selectJob(job.clientId);
       }
     };
 
+    function updateLanStepper(job) {
+      const discover = document.querySelector('.step[data-step="discover"]');
+      const crawl = document.querySelector('.step[data-step="crawl"]');
+      if (job.command === "lan discover" && job.status === "ok") {
+        discover.classList.add("done");
+        discover.classList.remove("running");
+      }
+      if (job.command === "lan crawl" && job.status === "ok") {
+        crawl.classList.add("done");
+        crawl.classList.remove("running");
+      }
+    }
+
+    document.querySelectorAll("#stepper .step").forEach(step => {
+      step.onclick = () => {
+        const name = step.dataset.step;
+        if (name === "map") { show("map"); return; }
+        const cmdName = name === "discover" ? "lan discover" : "lan crawl";
+        const cmd = commands.find(c => c.name === cmdName);
+        if (!cmd) return;
+        values.local = true;
+        if (!values.ports) values.ports = "80,443,8080,8443";
+        select(cmd);
+        const local = fields.querySelector('[data-field="local"]');
+        if (local) local.checked = true;
+      };
+    });
+
     document.querySelector("#copy").onclick = async () => {
-      const text = [progressView.textContent, output.textContent, dataView.classList.contains("hidden") ? "" : dataView.textContent].filter(Boolean).join("\n");
+      const job = jobs.find(j => j.clientId === selectedJobId);
+      const text = job
+        ? [job.progressLines.join("\n"), job.text, job.data ? JSON.stringify(job.data, null, 2) : ""].filter(Boolean).join("\n")
+        : [progressView.textContent, output.textContent, dataView.classList.contains("hidden") ? "" : dataView.textContent].filter(Boolean).join("\n");
       await navigator.clipboard.writeText(text);
       status.textContent = "Copied.";
+      showToast("Copied to clipboard");
+    };
+
+    function downloadBlob(filename, content, type) {
+      const blob = new Blob([content], { type });
+      const a = document.createElement("a");
+      a.href = URL.createObjectURL(blob);
+      a.download = filename;
+      a.click();
+      URL.revokeObjectURL(a.href);
+    }
+
+    function exportCurrentResult() {
+      const job = jobs.find(j => j.clientId === selectedJobId);
+      if (!job || !job.data) { showToast("No result data", "warn"); return; }
+      const name = (job.command || "result").replace(/\s+/g, "-") + "-" + Date.now() + ".json";
+      downloadBlob(name, JSON.stringify(job.data, null, 2), "application/json");
+      showToast("Exported");
+    }
+
+    document.querySelector("#download-json").onclick = exportCurrentResult;
+    document.querySelector("#download-csv").onclick = () => {
+      const job = jobs.find(j => j.clientId === selectedJobId);
+      if (!job || !job.data) { showToast("No result data", "warn"); return; }
+      let csv = "";
+      if (job.command === "scan" && job.data.ports) {
+        csv = "port,service,state,banner\n" + job.data.ports.map(p => [p.port, p.service, p.state, JSON.stringify(p.banner || "")].join(",")).join("\n");
+      } else if (job.command === "dns" && job.data.records) {
+        csv = "type,name,value,ttl\n" + job.data.records.map(r => [r.type, r.name, JSON.stringify(r.value || ""), r.ttl].join(",")).join("\n");
+      } else if (job.command === "flight" && job.data.flights) {
+        csv = "callsign,icao,country,lat,lon,velocity_mps\n" + job.data.flights.map(f => [f.callsign, f.icao, f.country, f.latitude, f.longitude, f.velocity_mps].join(",")).join("\n");
+      } else if (job.command === "recon" && job.data.subdomains) {
+        csv = "subdomain\n" + job.data.subdomains.join("\n");
+      } else {
+        showToast("CSV not available for this command", "warn");
+        return;
+      }
+      downloadBlob((job.command || "result") + "-" + Date.now() + ".csv", csv, "text/csv");
+      showToast("Exported");
     };
 
     function showRecord(row) {
@@ -435,13 +1238,38 @@
       document.querySelector("#result-detail").textContent = lines.join("\n");
     }
 
+    async function refreshRecordCount() {
+      try {
+        const payload = await (await fetch("/api/results/count")).json();
+        document.querySelector("#sb-records").textContent = (payload.total || 0) + " results stored";
+      } catch {}
+    }
+
     async function loadResults() {
       const command = document.querySelector("#result-filter").value;
+      const search = document.querySelector("#result-search").value.trim();
       const view = document.querySelector("#result-table");
-      const rows = await (await fetch("/api/results?command=" + encodeURIComponent(command))).json();
+      const qs = new URLSearchParams({
+        command, search, limit: String(resultLimit), offset: String(resultOffset),
+        sort: resultSort, dir: resultDir
+      });
+      const payload = await (await fetch("/api/results?" + qs)).json();
+      const rows = payload.records || [];
+      resultTotal = payload.total || 0;
+      document.querySelector("#result-page-info").textContent = `${Math.min(resultOffset + rows.length, resultTotal)} of ${resultTotal} results`;
+      document.querySelector("#sb-records").textContent = resultTotal + " results stored";
       if (!rows.length) { view.textContent = "No stored results."; return; }
       const table = document.createElement("table");
-      table.innerHTML = "<tr><th>When</th><th>Command</th><th>Status</th></tr>";
+      table.innerHTML = "<tr><th data-sort='started_at'>When</th><th data-sort='command'>Command</th><th data-sort='status'>Status</th></tr>";
+      for (const th of table.querySelectorAll("th[data-sort]")) {
+        th.style.cursor = "pointer";
+        th.onclick = () => {
+          const key = th.dataset.sort;
+          if (resultSort === key) resultDir = resultDir === "asc" ? "desc" : "asc";
+          else { resultSort = key; resultDir = "desc"; }
+          loadResults();
+        };
+      }
       for (const row of rows) {
         const tr = document.createElement("tr");
         tr.className = "pick";
@@ -449,36 +1277,377 @@
         tr.children[0].textContent = (row.started_at || "").replace("T", " ").slice(0, 19);
         tr.children[1].textContent = row.command || "";
         tr.children[2].textContent = row.status || "";
-        tr.onclick = () => {
+        tr.onclick = async () => {
           for (const other of table.querySelectorAll("tr")) other.classList.remove("selected");
           tr.classList.add("selected");
+          if (row.id) {
+            try {
+              const full = await (await fetch("/api/results/" + encodeURIComponent(row.id))).json();
+              showRecord(full);
+              return;
+            } catch {}
+          }
           showRecord(row);
         };
         table.appendChild(tr);
       }
       view.replaceChildren(table);
     }
-    document.querySelector("#result-filter").onchange = () => loadResults();
-    document.querySelector("#prune").onclick = async () => {
+    document.querySelector("#result-filter").onchange = () => { resultOffset = 0; loadResults(); };
+    document.querySelector("#result-search").oninput = () => {
+      clearTimeout(searchTimer);
+      searchTimer = setTimeout(() => { resultOffset = 0; loadResults(); }, 300);
+    };
+    document.querySelector("#result-prev").onclick = () => {
+      resultOffset = Math.max(0, resultOffset - resultLimit);
+      loadResults();
+    };
+    document.querySelector("#result-next").onclick = () => {
+      if (resultOffset + resultLimit < resultTotal) {
+        resultOffset += resultLimit;
+        loadResults();
+      }
+    };
+    async function postResultsAction(path, body, okLabel) {
+      const response = await fetch(path, {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify(body)
+      });
+      const payload = await response.json().catch(() => ({}));
+      const msg = response.ok ? okLabel + " " + payload.deleted + " records." : (payload.error || response.statusText);
+      status.textContent = msg;
+      if (response.ok) showToast(msg);
+      loadResults();
+    }
+    document.querySelector("#prune").onclick = () => {
       const older = document.querySelector("#older-than").value.trim() || "30d";
-      const response = await fetch("/api/results/prune", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify({ older_than: older }) });
-      const payload = await response.json();
-      status.textContent = response.ok ? "Pruned " + payload.deleted + " records." : (payload.error || response.statusText);
-      loadResults();
+      return postResultsAction("/api/results/prune", { older_than: older }, "Pruned");
     };
-    document.querySelector("#clear-results").onclick = async () => {
-      const response = await fetch("/api/results/clear", { method: "POST", headers: { "Content-Type": "application/json" }, body: "{}" });
-      const payload = await response.json();
-      status.textContent = response.ok ? "Cleared " + payload.deleted + " records." : (payload.error || response.statusText);
-      loadResults();
+    document.querySelector("#clear-results").onclick = () => postResultsAction("/api/results/clear", {}, "Cleared");
+    document.querySelector("#export-results").onclick = () => {
+      const command = document.querySelector("#result-filter").value;
+      const search = document.querySelector("#result-search").value.trim();
+      const qs = new URLSearchParams({ format: "json", command, search });
+      window.location = "/api/results/export?" + qs;
+      showToast("Export started");
     };
+
+    function showHostDetail(host) {
+      const panel = document.querySelector("#host-detail");
+      panel.classList.remove("hidden");
+      panel.replaceChildren();
+      const title = document.createElement("strong");
+      title.textContent = host.ip;
+      panel.appendChild(title);
+      for (const svc of host.services || []) {
+        const card = document.createElement("div");
+        card.style.cssText = "margin-top:8px;padding:8px;border:1px solid var(--line);border-radius:8px";
+        const line = document.createElement("div");
+        line.append(document.createTextNode(`${svc.scheme || "http"}:${svc.port} `));
+        line.appendChild(statusBadge(svc.status_code));
+        const muted = document.createElement("div");
+        muted.className = "muted";
+        muted.textContent = svc.title || svc.error || "";
+        card.append(line, muted);
+        panel.appendChild(card);
+      }
+    }
+
+    function renderLanGraph(scan) {
+      const svgEl = document.querySelector("#lan-graph");
+      if (typeof d3 === "undefined") {
+        svgEl.innerHTML = "";
+        const msg = document.createElementNS("http://www.w3.org/2000/svg", "text");
+        msg.setAttribute("x", "50%"); msg.setAttribute("y", "50%");
+        msg.setAttribute("text-anchor", "middle"); msg.setAttribute("fill", "var(--muted)");
+        msg.textContent = "D3 failed to load. Use the Text tab.";
+        svgEl.appendChild(msg);
+        return;
+      }
+      const svg = d3.select("#lan-graph");
+      svg.selectAll("*").remove();
+      if (!scan || !scan.hosts || !scan.hosts.length) {
+        svg.append("text").attr("x", "50%").attr("y", "50%").attr("text-anchor", "middle")
+          .attr("fill", "var(--muted)").text("No LAN scan data.");
+        return;
+      }
+      const width = svgEl.clientWidth || 800;
+      const height = 520;
+      const g = svg.append("g");
+      const nodes = [];
+      const links = [];
+      const nodeIds = new Set();
+      for (const cidr of scan.cidrs || []) {
+        nodes.push({ id: cidr, type: "subnet", label: cidr });
+        nodeIds.add(cidr);
+      }
+      for (const host of scan.hosts || []) {
+        nodes.push({ id: host.ip, type: "host", label: host.ip, host });
+        nodeIds.add(host.ip);
+        if (host.cidr && nodeIds.has(host.cidr)) links.push({ source: host.cidr, target: host.ip });
+        for (const svc of host.services || []) {
+          const sid = `${host.ip}:${svc.port}/${svc.scheme || "http"}`;
+          nodes.push({ id: sid, type: "service", label: `${svc.scheme || "http"}:${svc.port}`, service: svc });
+          nodeIds.add(sid);
+          links.push({ source: host.ip, target: sid });
+        }
+      }
+      for (const link of scan.links || []) {
+        if (link.from_url && link.to_url && nodeIds.has(link.from_url) && nodeIds.has(link.to_url)) {
+          links.push({ source: link.from_url, target: link.to_url, type: "page" });
+        }
+      }
+      const safeLinks = links.filter(l => nodeIds.has(l.source) && nodeIds.has(l.target));
+      const simulation = d3.forceSimulation(nodes)
+        .force("link", d3.forceLink(safeLinks).id(d => d.id).distance(80))
+        .force("charge", d3.forceManyBody().strength(-200))
+        .force("center", d3.forceCenter(width / 2, height / 2))
+        .force("collision", d3.forceCollide(20));
+      const link = g.append("g").selectAll("line").data(safeLinks).join("line")
+        .attr("stroke", d => d.type === "page" ? "var(--muted)" : "var(--line)")
+        .attr("stroke-dasharray", d => d.type === "page" ? "4,4" : null)
+        .attr("stroke-width", 1);
+      const node = g.append("g").selectAll("g").data(nodes).join("g")
+        .call(d3.drag()
+          .on("start", (event, d) => { if (!event.active) simulation.alphaTarget(0.3).restart(); d.fx = d.x; d.fy = d.y; })
+          .on("drag", (event, d) => { d.fx = event.x; d.fy = event.y; })
+          .on("end", (event, d) => { if (!event.active) simulation.alphaTarget(0); d.fx = null; d.fy = null; }))
+        .on("click", (event, d) => { if (d.type === "host") showHostDetail(d.host); });
+      node.each(function(d) {
+        const sel = d3.select(this);
+        if (d.type === "subnet") {
+          sel.append("rect").attr("width", 80).attr("height", 24).attr("x", -40).attr("y", -12)
+            .attr("fill", "var(--accent-ink)").attr("stroke", "var(--accent)").attr("rx", 4);
+        } else if (d.type === "host") {
+          sel.append("circle").attr("r", 14).attr("fill", "var(--card-2)").attr("stroke", "var(--ok)").attr("stroke-width", 1.5);
+        } else {
+          sel.append("circle").attr("r", 7)
+            .attr("fill", d.service && d.service.scheme === "https" ? "#1a3a2a" : "#1e3a5f")
+            .attr("stroke", d.service && d.service.scheme === "https" ? "var(--ok)" : "#7ab8f5");
+        }
+        sel.append("text").attr("text-anchor", "middle")
+          .attr("dy", d.type === "subnet" ? 4 : (d.type === "host" ? 24 : 18))
+          .attr("font-size", "11px").attr("fill", "var(--text)").text(d.label);
+      });
+      node.filter(d => d.type === "service").append("title")
+        .text(d => [ (d.service.scheme || "http") + "://" + (d.service.host_ip || "") + ":" + d.service.port,
+          d.service.title || "", d.service.error || ""].filter(Boolean).join("\n"));
+      simulation.on("tick", () => {
+        link.attr("x1", d => d.source.x).attr("y1", d => d.source.y)
+          .attr("x2", d => d.target.x).attr("y2", d => d.target.y);
+        node.attr("transform", d => `translate(${d.x},${d.y})`);
+      });
+      svg.call(d3.zoom().scaleExtent([0.2, 4]).on("zoom", (event) => g.attr("transform", event.transform)));
+    }
 
     async function loadMap() {
       const format = document.querySelector("#map-format").value;
       const payload = await (await fetch("/api/map?format=" + encodeURIComponent(format))).json();
       document.querySelector("#map").textContent = payload.text || payload.markdown || "No LAN map stored yet.";
+      lastMapScan = payload.scan || null;
+      if (lastMapScan && lastMapScan.hosts) {
+        document.querySelector("#tab-map").textContent = `LAN map (${lastMapScan.hosts.length} hosts)`;
+        const discover = document.querySelector('.step[data-step="discover"]');
+        const crawl = document.querySelector('.step[data-step="crawl"]');
+        if (lastMapScan.hosts.length) discover.classList.add("done");
+        if (lastMapScan.pages && lastMapScan.pages.length) crawl.classList.add("done");
+      }
+      if (!document.querySelector("#tab-map-text").classList.contains("active")) {
+        renderLanGraph(lastMapScan);
+      }
     }
     document.querySelector("#map-format").onchange = () => loadMap();
+    document.querySelector("#tab-map-graph").onclick = () => {
+      document.querySelector("#tab-map-graph").classList.add("active");
+      document.querySelector("#tab-map-text").classList.remove("active");
+      document.querySelector("#lan-graph").classList.remove("hidden");
+      document.querySelector("#map").classList.add("hidden");
+      document.querySelector("#map-toolbar").classList.add("hidden");
+      renderLanGraph(lastMapScan);
+    };
+    document.querySelector("#tab-map-text").onclick = () => {
+      document.querySelector("#tab-map-text").classList.add("active");
+      document.querySelector("#tab-map-graph").classList.remove("active");
+      document.querySelector("#lan-graph").classList.add("hidden");
+      document.querySelector("#map").classList.remove("hidden");
+      document.querySelector("#map-toolbar").classList.remove("hidden");
+    };
+
+    function closeAllModals() {
+      document.querySelector("#settings-modal").classList.add("hidden");
+      document.querySelector("#palette").classList.add("hidden");
+      document.querySelector("#shortcut-help").classList.add("hidden");
+    }
+
+    function isTyping() {
+      const tag = (document.activeElement || {}).tagName || "";
+      return ["INPUT", "TEXTAREA", "SELECT"].includes(tag);
+    }
+
+    function openCommandPalette() {
+      document.querySelector("#palette").classList.remove("hidden");
+      const input = document.querySelector("#palette-search");
+      input.value = "";
+      paletteIndex = 0;
+      renderPalette();
+      input.focus();
+    }
+
+    function renderPalette() {
+      const q = document.querySelector("#palette-search").value.trim().toLowerCase();
+      const list = document.querySelector("#palette-list");
+      list.replaceChildren();
+      const matches = commands.filter(c => !q || c.name.includes(q) || (c.description || "").toLowerCase().includes(q));
+      if (paletteIndex >= matches.length) paletteIndex = Math.max(0, matches.length - 1);
+      matches.forEach((cmd, i) => {
+        const item = document.createElement("div");
+        item.className = "palette-item" + (i === paletteIndex ? " active" : "");
+        item.textContent = cmd.name + " — " + (cmd.description || "");
+        item.onclick = () => { closeAllModals(); select(cmd); };
+        list.appendChild(item);
+      });
+    }
+    document.querySelector("#palette-search").oninput = () => { paletteIndex = 0; renderPalette(); };
+    document.querySelector("#palette-search").onkeydown = (e) => {
+      const matches = commands.filter(c => {
+        const q = document.querySelector("#palette-search").value.trim().toLowerCase();
+        return !q || c.name.includes(q) || (c.description || "").toLowerCase().includes(q);
+      });
+      if (e.key === "ArrowDown") { e.preventDefault(); paletteIndex = Math.min(matches.length - 1, paletteIndex + 1); renderPalette(); }
+      if (e.key === "ArrowUp") { e.preventDefault(); paletteIndex = Math.max(0, paletteIndex - 1); renderPalette(); }
+      if (e.key === "Enter" && matches[paletteIndex]) { e.preventDefault(); closeAllModals(); select(matches[paletteIndex]); }
+      if (e.key === "Escape") { e.preventDefault(); closeAllModals(); }
+    };
+
+    function showShortcutHelp() {
+      document.querySelector("#shortcut-help").classList.remove("hidden");
+    }
+    document.querySelector("#close-help").onclick = closeAllModals;
+    document.querySelector("#shortcut-help").onclick = (e) => { if (e.target.id === "shortcut-help") closeAllModals(); };
+    document.querySelector("#palette").onclick = (e) => { if (e.target.id === "palette") closeAllModals(); };
+
+    function onKey(e) {
+      const ctrl = e.ctrlKey || e.metaKey;
+      const shift = e.shiftKey;
+      if (e.key === "Escape") { closeAllModals(); if (!isTyping()) document.querySelector("#command-search").value = ""; renderMenu(); return; }
+      if (ctrl && e.key.toLowerCase() === "k") { e.preventDefault(); openCommandPalette(); return; }
+      if (isTyping()) {
+        if (ctrl && e.key === "Enter") { e.preventDefault(); form.requestSubmit(); }
+        return;
+      }
+      switch (e.key) {
+        case "/": e.preventDefault(); document.querySelector("#command-search").focus(); break;
+        case "ArrowUp": e.preventDefault(); moveFocusedCmd(-1); break;
+        case "ArrowDown": e.preventDefault(); moveFocusedCmd(1); break;
+        case "Enter":
+          if (focusedCmdIndex >= 0) {
+            const visible = visibleCommands();
+            if (visible[focusedCmdIndex]) select(visible[focusedCmdIndex]);
+          }
+          break;
+        case "1": show("run"); break;
+        case "2": show("results"); break;
+        case "3": show("map"); break;
+        case "?": showShortcutHelp(); break;
+      }
+      if (ctrl && shift && e.key.toLowerCase() === "c") { e.preventDefault(); document.querySelector("#copy").click(); }
+      if (ctrl && shift && e.key.toLowerCase() === "e") { e.preventDefault(); exportCurrentResult(); }
+    }
+    document.addEventListener("keydown", onKey);
+
+    async function openSettings() {
+      document.querySelector("#settings-modal").classList.remove("hidden");
+      document.querySelector("#settings-status").textContent = "";
+      const settings = await (await fetch("/api/settings")).json();
+      const body = document.querySelector("#settings-body");
+      const nasaLS = localStorage.getItem("setting_nasa_key") || (settings.apikeys && settings.apikeys.nasa) || "";
+      const openskyLS = localStorage.getItem("setting_opensky") || (settings.apikeys && settings.apikeys.opensky) || "";
+      body.replaceChildren();
+      const addLabel = (text) => {
+        const label = document.createElement("label");
+        label.textContent = text;
+        body.appendChild(label);
+      };
+      addLabel("NASA imagery key");
+      const nasaRow = document.createElement("div");
+      nasaRow.style.cssText = "display:flex;gap:6px";
+      const nasaInput = document.createElement("input");
+      nasaInput.id = "set-nasa";
+      nasaInput.type = "password";
+      nasaInput.value = nasaLS;
+      const toggleNasa = document.createElement("button");
+      toggleNasa.type = "button";
+      toggleNasa.className = "ghost";
+      toggleNasa.id = "toggle-nasa";
+      toggleNasa.textContent = "👁";
+      nasaRow.append(nasaInput, toggleNasa);
+      body.appendChild(nasaRow);
+      addLabel("OpenSky credentials");
+      const openskyInput = document.createElement("input");
+      openskyInput.id = "set-opensky";
+      openskyInput.type = "password";
+      openskyInput.value = openskyLS;
+      openskyInput.placeholder = "username:password";
+      body.appendChild(openskyInput);
+      addLabel("Default timeout (seconds)");
+      const timeoutInput = document.createElement("input");
+      timeoutInput.id = "set-timeout";
+      timeoutInput.type = "number";
+      timeoutInput.value = String(settings.timeout_sec || 120);
+      body.appendChild(timeoutInput);
+      addLabel("Default concurrency");
+      const concurrencyInput = document.createElement("input");
+      concurrencyInput.id = "set-concurrency";
+      concurrencyInput.type = "number";
+      concurrencyInput.value = String(settings.concurrency || 4);
+      body.appendChild(concurrencyInput);
+      addLabel("Max stored records");
+      const maxRecordsInput = document.createElement("input");
+      maxRecordsInput.id = "set-max-records";
+      maxRecordsInput.type = "number";
+      maxRecordsInput.value = String(settings.storage_max_records || 1000);
+      body.appendChild(maxRecordsInput);
+      toggleNasa.onclick = () => {
+        nasaInput.type = nasaInput.type === "password" ? "text" : "password";
+      };
+    }
+    async function saveSettings() {
+      const payload = {
+        concurrency: Number(document.querySelector("#set-concurrency").value),
+        timeout_sec: Number(document.querySelector("#set-timeout").value),
+        storage_max_records: Number(document.querySelector("#set-max-records").value),
+        apikeys: {
+          nasa: document.querySelector("#set-nasa").value,
+          opensky: document.querySelector("#set-opensky").value
+        }
+      };
+      localStorage.setItem("setting_nasa_key", payload.apikeys.nasa || "");
+      localStorage.setItem("setting_opensky", payload.apikeys.opensky || "");
+      localStorage.setItem("setting_timeout_sec", String(payload.timeout_sec || ""));
+      const resp = await fetch("/api/settings", { method: "POST", headers: { "Content-Type": "application/json" }, body: JSON.stringify(payload) });
+      const out = await resp.json().catch(() => ({}));
+      const el = document.querySelector("#settings-status");
+      if (resp.ok) {
+        el.textContent = "Saved.";
+        showToast("Settings saved");
+      } else {
+        el.textContent = out.error || resp.statusText || "Save failed";
+      }
+    }
+    document.querySelector("#open-settings").onclick = openSettings;
+    document.querySelector("#close-settings").onclick = closeAllModals;
+    document.querySelector("#settings-modal").onclick = (e) => { if (e.target.id === "settings-modal") closeAllModals(); };
+    document.querySelector("#save-settings").onclick = saveSettings;
+
+    const themeBtn = document.querySelector("#theme-toggle");
+    if (document.documentElement.dataset.theme === "light") themeBtn.textContent = "☀";
+    themeBtn.onclick = () => {
+      const isLight = document.documentElement.dataset.theme === "light";
+      document.documentElement.dataset.theme = isLight ? "" : "light";
+      localStorage.theme = isLight ? "" : "light";
+      themeBtn.textContent = isLight ? "🌙" : "☀";
+    };
 
     loadCommands().catch((err) => { output.textContent = String(err); });
   </script>

@@ -3,35 +3,161 @@ package gui
 import (
 	"context"
 	"embed"
+	"encoding/csv"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"io/fs"
+	"maps"
 	"mime"
 	"net"
 	"net/http"
 	"net/url"
+	"os"
+	"strconv"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/google/uuid"
 	"github.com/ronikoz/atlas-recon/internal/config"
 	"github.com/ronikoz/atlas-recon/internal/engine"
 	"github.com/ronikoz/atlas-recon/internal/graph"
 	"github.com/ronikoz/atlas-recon/internal/storage"
 	"github.com/ronikoz/atlas-recon/internal/version"
+	"gopkg.in/yaml.v3"
 )
 
 //go:embed static/*
 var staticFS embed.FS
 
+// Options configures optional GUI handler behavior.
+type Options struct {
+	ConfigPath string
+}
+
+type liveConfig struct {
+	mu          sync.RWMutex
+	cfg         config.Config
+	diskAPIKeys map[string]string
+	path        string
+}
+
+func (lc *liveConfig) get() config.Config {
+	lc.mu.RLock()
+	defer lc.mu.RUnlock()
+	out := lc.cfg
+	out.APIKeys = maps.Clone(lc.cfg.APIKeys)
+	if out.APIKeys == nil {
+		out.APIKeys = map[string]string{}
+	}
+	return out
+}
+
+func (lc *liveConfig) set(cfg config.Config) {
+	lc.mu.Lock()
+	defer lc.mu.Unlock()
+	cfg.APIKeys = maps.Clone(cfg.APIKeys)
+	if cfg.APIKeys == nil {
+		cfg.APIKeys = map[string]string{}
+	}
+	lc.cfg = cfg
+}
+
+type jobEntry struct {
+	ID        string `json:"id"`
+	Command   string `json:"command"`
+	Target    string `json:"target"`
+	StartedAt time.Time
+	cancel    context.CancelFunc
+}
+
+type jobRegistry struct {
+	mu   sync.Mutex
+	jobs map[string]*jobEntry
+}
+
+func newJobRegistry() *jobRegistry {
+	return &jobRegistry{jobs: make(map[string]*jobEntry)}
+}
+
+func (jr *jobRegistry) add(entry *jobEntry) {
+	jr.mu.Lock()
+	jr.jobs[entry.ID] = entry
+	jr.mu.Unlock()
+}
+
+func (jr *jobRegistry) remove(id string) {
+	jr.mu.Lock()
+	delete(jr.jobs, id)
+	jr.mu.Unlock()
+}
+
+func (jr *jobRegistry) cancel(id string) bool {
+	jr.mu.Lock()
+	defer jr.mu.Unlock()
+	entry, ok := jr.jobs[id]
+	if !ok {
+		return false
+	}
+	entry.cancel()
+	return true
+}
+
+func (jr *jobRegistry) list() []*jobEntry {
+	jr.mu.Lock()
+	defer jr.mu.Unlock()
+	out := make([]*jobEntry, 0, len(jr.jobs))
+	for _, e := range jr.jobs {
+		out = append(out, e)
+	}
+	return out
+}
+
 // Handler serves the local GUI and its JSON API.
 func Handler(cfg config.Config) http.Handler {
+	h, _ := newHandler(cfg, Options{})
+	return h
+}
+
+// HandlerWithOptions serves the GUI with an optional config file path for settings writes.
+func HandlerWithOptions(cfg config.Config, opts Options) http.Handler {
+	h, _ := newHandler(cfg, opts)
+	return h
+}
+
+func newHandler(cfg config.Config, opts Options) (http.Handler, func()) {
+	var resultStore *storage.Store
+	if cfg.Storage.Enabled && cfg.Storage.ResultsDB != "" {
+		if s, err := storage.Open(cfg.Storage.ResultsDB, cfg.Storage.MaxRecords); err == nil {
+			resultStore = s
+		}
+	}
+	graphStore, _ := graph.Open(graph.DefaultDBPath())
+
+	live := &liveConfig{
+		cfg:         cfg,
+		diskAPIKeys: maps.Clone(cfg.APIKeys),
+		path:        resolveConfigWritePath(opts.ConfigPath),
+	}
+	if live.diskAPIKeys == nil {
+		live.diskAPIKeys = map[string]string{}
+	}
+	if live.cfg.APIKeys == nil {
+		live.cfg.APIKeys = map[string]string{}
+	} else {
+		live.cfg.APIKeys = maps.Clone(cfg.APIKeys)
+	}
+	registry := newJobRegistry()
+
 	mux := http.NewServeMux()
 	sub, err := fs.Sub(staticFS, "static")
 	if err != nil {
 		sub = staticFS
 	}
 	mux.Handle("/", http.FileServer(http.FS(sub)))
+
 	mux.HandleFunc("/api/commands", protect(func(w http.ResponseWriter, r *http.Request) {
 		writeJSON(w, engine.Commands())
 	}))
@@ -43,64 +169,12 @@ func Handler(cfg config.Config) http.Handler {
 			"line":    version.String(),
 		})
 	}))
-	mux.HandleFunc("/api/results", protect(func(w http.ResponseWriter, r *http.Request) {
-		if !cfg.Storage.Enabled || cfg.Storage.ResultsDB == "" {
-			writeJSON(w, []any{})
-			return
-		}
-		store, err := storage.Open(cfg.Storage.ResultsDB, cfg.Storage.MaxRecords)
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		defer store.Close()
-		command := strings.TrimSpace(r.URL.Query().Get("command"))
-		records, err := store.ListRecords(storage.ListOptions{Limit: 50, Command: command})
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		if records == nil {
-			records = []storage.Record{}
-		}
-		writeJSON(w, records)
-	}))
-	mux.HandleFunc("/api/map", protect(func(w http.ResponseWriter, r *http.Request) {
-		store, err := graph.Open(graph.DefaultDBPath())
-		if err != nil {
-			http.Error(w, err.Error(), http.StatusInternalServerError)
-			return
-		}
-		defer store.Close()
-		scan, err := store.LoadScan("")
-		if err != nil {
-			writeJSON(w, map[string]string{"markdown": "No LAN map stored yet.\n", "text": "No LAN map stored yet.\n"})
-			return
-		}
-		text := graph.ExportMarkdown(scan)
-		switch strings.ToLower(r.URL.Query().Get("format")) {
-		case "json":
-			if data, err := graph.ExportJSON(scan); err == nil {
-				text = string(data)
-			}
-		case "dot":
-			text = graph.ExportDOT(scan)
-		}
-		writeJSON(w, map[string]any{
-			"markdown": graph.ExportMarkdown(scan),
-			"text":     text,
-			"format":   r.URL.Query().Get("format"),
-			"scan":     scan,
-		})
-	}))
+
 	mux.HandleFunc("/api/results/clear", protect(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		if !requirePOST(w, r) || !requireResultStore(w, resultStore, http.StatusInternalServerError) {
 			return
 		}
-		n, err := mutateResults(cfg, func(store *storage.Store) (int, error) {
-			return store.DeleteAllRecords()
-		})
+		n, err := resultStore.DeleteAllRecords()
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
@@ -108,14 +182,13 @@ func Handler(cfg config.Config) http.Handler {
 		writeJSON(w, map[string]any{"deleted": n})
 	}))
 	mux.HandleFunc("/api/results/prune", protect(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		if !requirePOST(w, r) || !requireResultStore(w, resultStore, http.StatusInternalServerError) {
 			return
 		}
 		var body struct {
 			OlderThan string `json:"older_than"`
 		}
-		if err := json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(&body); err != nil {
+		if err := decodeJSONBody(r, &body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
@@ -124,18 +197,172 @@ func Handler(cfg config.Config) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		n, err := mutateResults(cfg, func(store *storage.Store) (int, error) {
-			return store.PruneOldRecords(window)
-		})
+		n, err := resultStore.PruneOldRecords(window)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)
 			return
 		}
 		writeJSON(w, map[string]any{"deleted": n})
 	}))
+	mux.HandleFunc("/api/results/count", protect(func(w http.ResponseWriter, r *http.Request) {
+		if resultStore == nil {
+			writeJSON(w, map[string]int{"total": 0})
+			return
+		}
+		total, err := resultStore.CountRecords(listOptsFromQuery(r.URL.Query()))
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]int{"total": total})
+	}))
+	mux.HandleFunc("/api/results/export", protect(func(w http.ResponseWriter, r *http.Request) {
+		if !requireResultStore(w, resultStore, http.StatusInternalServerError) {
+			return
+		}
+		q := r.URL.Query()
+		records, err := resultStore.ListRecords(storage.ListOptions{
+			Limit:   -1,
+			Command: strings.TrimSpace(q.Get("command")),
+			Search:  strings.TrimSpace(q.Get("search")),
+		})
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		records = recordsOrEmpty(records)
+		if strings.EqualFold(strings.TrimSpace(q.Get("format")), "csv") {
+			writeCSVExport(w, records)
+			return
+		}
+		writeJSONLExport(w, records)
+	}))
+	mux.HandleFunc("/api/results/", protect(func(w http.ResponseWriter, r *http.Request) {
+		id := strings.TrimPrefix(r.URL.Path, "/api/results/")
+		if id == "" || strings.ContainsAny(id, "/?") {
+			http.NotFound(w, r)
+			return
+		}
+		if !requireResultStore(w, resultStore, http.StatusNotFound) {
+			return
+		}
+		record, err := resultStore.GetRecord(id)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusNotFound)
+			return
+		}
+		writeJSON(w, record)
+	}))
+	mux.HandleFunc("/api/results", protect(func(w http.ResponseWriter, r *http.Request) {
+		if resultStore == nil {
+			writeJSON(w, map[string]any{"records": []any{}, "total": 0})
+			return
+		}
+		opts := listOptsFromQuery(r.URL.Query())
+		records, err := resultStore.ListRecords(opts)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		total, err := resultStore.CountRecords(opts)
+		if err != nil {
+			http.Error(w, err.Error(), http.StatusInternalServerError)
+			return
+		}
+		writeJSON(w, map[string]any{"records": recordsOrEmpty(records), "total": total})
+	}))
+
+	mux.HandleFunc("/api/map", protect(func(w http.ResponseWriter, r *http.Request) {
+		store := graphStore
+		if store == nil {
+			var err error
+			store, err = graph.Open(graph.DefaultDBPath())
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			defer store.Close()
+		}
+		scan, err := store.LoadScan("")
+		if err != nil {
+			writeJSON(w, map[string]any{"markdown": "No LAN map stored yet.\n", "text": "No LAN map stored yet.\n"})
+			return
+		}
+		format := r.URL.Query().Get("format")
+		md := graph.ExportMarkdown(scan)
+		text := md
+		switch strings.ToLower(format) {
+		case "json":
+			if data, err := graph.ExportJSON(scan); err == nil {
+				text = string(data)
+			}
+		case "dot":
+			text = graph.ExportDOT(scan)
+		}
+		writeJSON(w, map[string]any{"markdown": md, "text": text, "format": format, "scan": scan})
+	}))
+
+	mux.HandleFunc("/api/jobs", protect(func(w http.ResponseWriter, r *http.Request) {
+		entries := registry.list()
+		out := make([]map[string]any, 0, len(entries))
+		for _, e := range entries {
+			out = append(out, map[string]any{
+				"id":         e.ID,
+				"command":    e.Command,
+				"target":     e.Target,
+				"started_at": e.StartedAt.Format(time.RFC3339),
+				"elapsed_ms": time.Since(e.StartedAt).Milliseconds(),
+			})
+		}
+		writeJSON(w, out)
+	}))
+	mux.HandleFunc("/api/run/cancel/", protect(func(w http.ResponseWriter, r *http.Request) {
+		if !requirePOST(w, r) {
+			return
+		}
+		id := strings.TrimPrefix(r.URL.Path, "/api/run/cancel/")
+		if id == "" {
+			http.Error(w, "job id required", http.StatusBadRequest)
+			return
+		}
+		if !registry.cancel(id) {
+			http.Error(w, "job not found", http.StatusNotFound)
+			return
+		}
+		writeJSON(w, map[string]bool{"cancelled": true})
+	}))
+
+	mux.HandleFunc("/api/settings", protect(func(w http.ResponseWriter, r *http.Request) {
+		switch r.Method {
+		case http.MethodGet:
+			writeJSON(w, settingsView(live.get()))
+		case http.MethodPost:
+			var body settingsPatch
+			if err := decodeJSONBody(r, &body); err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			cfg, err := applySettingsPatch(live.get(), body)
+			if err != nil {
+				http.Error(w, err.Error(), http.StatusBadRequest)
+				return
+			}
+			live.set(cfg)
+			if err := writeSettingsFile(live, cfg); err != nil {
+				http.Error(w, err.Error(), http.StatusInternalServerError)
+				return
+			}
+			writeJSON(w, map[string]any{
+				"saved":         true,
+				"api_keys_note": "API keys applied in-memory only; not written to config file",
+			})
+		default:
+			http.Error(w, "GET or POST required", http.StatusMethodNotAllowed)
+		}
+	}))
+
 	mux.HandleFunc("/api/run", protect(func(w http.ResponseWriter, r *http.Request) {
-		if r.Method != http.MethodPost {
-			http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		if !requirePOST(w, r) {
 			return
 		}
 		media, _, err := mime.ParseMediaType(r.Header.Get("Content-Type"))
@@ -153,32 +380,235 @@ func Handler(cfg config.Config) http.Handler {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}
-		req.Config = cfg
-		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Minute)
+		req.Config = live.get()
+		timeout := 2 * time.Minute
+		if req.Config.Timeouts.CommandSeconds > 0 {
+			timeout = time.Duration(req.Config.Timeouts.CommandSeconds) * time.Second
+		}
+		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
-		if r.URL.Query().Get("stream") == "1" {
-			flusher, ok := w.(http.Flusher)
-			if !ok {
-				http.Error(w, "streaming is not available", http.StatusInternalServerError)
-				return
-			}
-			w.Header().Set("Content-Type", "text/event-stream")
-			w.Header().Set("Cache-Control", "no-cache")
-			send := func(event string, value any) {
-				raw, _ := json.Marshal(value)
-				fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
-				flusher.Flush()
-			}
-			out, err := engine.Execute(ctx, req, func(line string) {
-				send("progress", map[string]string{"line": line})
-			})
-			send("result", runPayload(out, err))
+		if r.URL.Query().Get("stream") != "1" {
+			out, err := engine.Execute(ctx, req, nil)
+			writeJSON(w, runPayload(out, err))
 			return
 		}
-		out, err := engine.Execute(ctx, req, nil)
-		writeJSON(w, runPayload(out, err))
+		flusher, ok := w.(http.Flusher)
+		if !ok {
+			http.Error(w, "streaming is not available", http.StatusInternalServerError)
+			return
+		}
+		w.Header().Set("Content-Type", "text/event-stream")
+		w.Header().Set("Cache-Control", "no-cache")
+		send := func(event string, value any) {
+			raw, _ := json.Marshal(value)
+			fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, raw)
+			flusher.Flush()
+		}
+		jobID := uuid.NewString()
+		jobCtx, jobCancel := context.WithCancel(ctx)
+		registry.add(&jobEntry{
+			ID:        jobID,
+			Command:   req.Command,
+			Target:    req.Target,
+			StartedAt: time.Now(),
+			cancel:    jobCancel,
+		})
+		defer registry.remove(jobID)
+		send("job", map[string]string{"id": jobID})
+		out, err := engine.Execute(jobCtx, req, func(line string) {
+			send("progress", map[string]string{"line": line})
+		})
+		if errors.Is(jobCtx.Err(), context.Canceled) || errors.Is(err, context.Canceled) {
+			send("result", map[string]any{"status": "cancelled", "text": "cancelled", "data": nil, "error": "cancelled"})
+			return
+		}
+		send("result", runPayload(out, err))
 	}))
-	return mux
+	cleanup := func() {
+		if resultStore != nil {
+			_ = resultStore.Close()
+		}
+		if graphStore != nil {
+			_ = graphStore.Close()
+		}
+	}
+	return mux, cleanup
+}
+
+type settingsPatch struct {
+	Concurrency       *int `json:"concurrency"`
+	TimeoutSec        *int `json:"timeout_sec"`
+	StorageMaxRecords *int `json:"storage_max_records"`
+	APIKeys           *struct {
+		NASA    *string `json:"nasa"`
+		OpenSky *string `json:"opensky"`
+	} `json:"apikeys"`
+}
+
+func settingsView(cfg config.Config) map[string]any {
+	nasa, opensky := "", ""
+	if cfg.APIKeys != nil {
+		nasa = cfg.APIKeys["nasa"]
+		opensky = cfg.APIKeys["opensky"]
+	}
+	return map[string]any{
+		"concurrency":         cfg.Concurrency,
+		"timeout_sec":         cfg.Timeouts.CommandSeconds,
+		"storage_max_records": cfg.Storage.MaxRecords,
+		"apikeys":             map[string]string{"nasa": nasa, "opensky": opensky},
+	}
+}
+
+func applySettingsPatch(cfg config.Config, body settingsPatch) (config.Config, error) {
+	if body.Concurrency != nil {
+		if *body.Concurrency < 1 || *body.Concurrency > 64 {
+			return cfg, fmt.Errorf("concurrency must be 1-64")
+		}
+		cfg.Concurrency = *body.Concurrency
+	}
+	if body.TimeoutSec != nil {
+		if *body.TimeoutSec < 5 || *body.TimeoutSec > 600 {
+			return cfg, fmt.Errorf("timeout_sec must be 5-600")
+		}
+		cfg.Timeouts.CommandSeconds = *body.TimeoutSec
+	}
+	if body.StorageMaxRecords != nil {
+		if *body.StorageMaxRecords < 10 || *body.StorageMaxRecords > 10000 {
+			return cfg, fmt.Errorf("storage_max_records must be 10-10000")
+		}
+		cfg.Storage.MaxRecords = *body.StorageMaxRecords
+	}
+	if body.APIKeys != nil {
+		cfg.APIKeys = maps.Clone(cfg.APIKeys)
+		if cfg.APIKeys == nil {
+			cfg.APIKeys = map[string]string{}
+		}
+		if body.APIKeys.NASA != nil {
+			cfg.APIKeys["nasa"] = *body.APIKeys.NASA
+		}
+		if body.APIKeys.OpenSky != nil {
+			cfg.APIKeys["opensky"] = *body.APIKeys.OpenSky
+		}
+	}
+	return cfg, nil
+}
+
+func writeSettingsFile(live *liveConfig, cfg config.Config) error {
+	path := live.path
+	if path == "" {
+		return nil
+	}
+	diskCfg := cfg
+	live.mu.RLock()
+	diskCfg.APIKeys = maps.Clone(live.diskAPIKeys)
+	live.mu.RUnlock()
+	if diskCfg.APIKeys == nil {
+		diskCfg.APIKeys = map[string]string{}
+	}
+	data, err := yaml.Marshal(diskCfg)
+	if err != nil {
+		return err
+	}
+	tmpPath := path + ".tmp"
+	if err := os.WriteFile(tmpPath, data, 0o600); err != nil {
+		return err
+	}
+	return os.Rename(tmpPath, path)
+}
+
+func resolveConfigWritePath(explicit string) string {
+	if explicit != "" {
+		return explicit
+	}
+	if env := os.Getenv("CT_CONFIG"); env != "" {
+		return env
+	}
+	local := "configs/default.yaml"
+	if _, err := os.Stat(local); err == nil {
+		return local
+	}
+	return ""
+}
+
+func requirePOST(w http.ResponseWriter, r *http.Request) bool {
+	if r.Method != http.MethodPost {
+		http.Error(w, "POST required", http.StatusMethodNotAllowed)
+		return false
+	}
+	return true
+}
+
+func requireResultStore(w http.ResponseWriter, store *storage.Store, status int) bool {
+	if store == nil {
+		http.Error(w, "result storage is disabled", status)
+		return false
+	}
+	return true
+}
+
+func decodeJSONBody(r *http.Request, dest any) error {
+	return json.NewDecoder(io.LimitReader(r.Body, 1<<20)).Decode(dest)
+}
+
+func queryIntAtLeast(q url.Values, key string, fallback, min int) int {
+	raw := strings.TrimSpace(q.Get(key))
+	if raw == "" {
+		return fallback
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < min {
+		return fallback
+	}
+	return n
+}
+
+func listOptsFromQuery(q url.Values) storage.ListOptions {
+	return storage.ListOptions{
+		Limit:   queryIntAtLeast(q, "limit", 50, 1),
+		Offset:  queryIntAtLeast(q, "offset", 0, 0),
+		Command: strings.TrimSpace(q.Get("command")),
+		Search:  strings.TrimSpace(q.Get("search")),
+		SortBy:  strings.TrimSpace(q.Get("sort")),
+		SortDir: strings.TrimSpace(q.Get("dir")),
+	}
+}
+
+func recordsOrEmpty(records []storage.Record) []storage.Record {
+	if records == nil {
+		return []storage.Record{}
+	}
+	return records
+}
+
+func writeCSVExport(w http.ResponseWriter, records []storage.Record) {
+	w.Header().Set("Content-Type", "text/csv")
+	w.Header().Set("Content-Disposition", `attachment; filename="atlas-recon-results.csv"`)
+	cw := csv.NewWriter(w)
+	_ = cw.Write([]string{"id", "command", "target", "status", "started_at", "duration_ms"})
+	for _, rec := range records {
+		target := ""
+		if len(rec.Args) > 0 {
+			target = rec.Args[0]
+		}
+		_ = cw.Write([]string{
+			rec.ID,
+			rec.Command,
+			target,
+			rec.Status,
+			rec.StartedAt.UTC().Format(time.RFC3339),
+			strconv.FormatInt(rec.DurationMs, 10),
+		})
+	}
+	cw.Flush()
+}
+
+func writeJSONLExport(w http.ResponseWriter, records []storage.Record) {
+	w.Header().Set("Content-Type", "application/x-ndjson")
+	w.Header().Set("Content-Disposition", `attachment; filename="atlas-recon-results.jsonl"`)
+	enc := json.NewEncoder(w)
+	for _, rec := range records {
+		_ = enc.Encode(rec)
+	}
 }
 
 // protect refuses browser requests that did not come from this GUI page.
@@ -218,7 +648,9 @@ func sameOrigin(r *http.Request) error {
 }
 
 // Serve listens on a loopback address and optionally opens a browser.
-func Serve(cfg config.Config, addr string, openBrowser bool) error {
+// opts.ConfigPath should be the same path config.Load/ResolvePath used at startup
+// so POST /api/settings writes back to the loaded file.
+func Serve(cfg config.Config, addr string, openBrowser bool, opts Options) error {
 	host, _, err := net.SplitHostPort(addr)
 	if err != nil {
 		return fmt.Errorf("invalid address %q", addr)
@@ -226,9 +658,11 @@ func Serve(cfg config.Config, addr string, openBrowser bool) error {
 	if !isLoopback(host) {
 		return fmt.Errorf("gui only listens on loopback, not %s", host)
 	}
+	handler, cleanup := newHandler(cfg, opts)
+	defer cleanup()
 	server := &http.Server{
 		Addr:              addr,
-		Handler:           Handler(cfg),
+		Handler:           handler,
 		ReadHeaderTimeout: 5 * time.Second,
 	}
 	url := "http://" + addr + "/"
@@ -261,18 +695,6 @@ func runPayload(out engine.Result, err error) map[string]any {
 		}
 	}
 	return map[string]any{"status": status, "text": out.Text, "data": out.Data, "error": errText}
-}
-
-func mutateResults(cfg config.Config, fn func(*storage.Store) (int, error)) (int, error) {
-	if !cfg.Storage.Enabled || cfg.Storage.ResultsDB == "" {
-		return 0, fmt.Errorf("result storage is disabled")
-	}
-	store, err := storage.Open(cfg.Storage.ResultsDB, cfg.Storage.MaxRecords)
-	if err != nil {
-		return 0, err
-	}
-	defer store.Close()
-	return fn(store)
 }
 
 func parseWindow(raw string) (time.Duration, error) {

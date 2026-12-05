@@ -119,3 +119,21 @@ func TestUnknownCommand(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
+
+
+func TestEngineLanDefaults(t *testing.T) {
+	// Zero Request fields fall back via intOr/durationOr in runDiscover/runCrawl.
+	if got := intOr(0, 256); got != 256 {
+		t.Fatalf("maxHosts default %d", got)
+	}
+	if got := intOr(0, 500); got != 500 {
+		t.Fatalf("maxPages default %d", got)
+	}
+	if got := durationOr(0, 30*time.Second); got != 30*time.Second {
+		t.Fatalf("crawl timeout default %s", got)
+	}
+	// Caller-provided timeouts must not be capped (historical 10s crawl cap removed).
+	if got := durationOr(60*time.Second, 30*time.Second); got != 60*time.Second {
+		t.Fatalf("kept timeout %s", got)
+	}
+}
