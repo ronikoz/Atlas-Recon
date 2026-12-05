@@ -2,7 +2,8 @@
 
 **Date:** 2025-12-05
 **Status:** Approved for implementation
-**Companion:** `2025-12-05-integrations-implementation-plan.md`
+**Companion:** `2025-12-05-integrations-implementation-plan.md` (Phases 1–3)
+**Phase 4 plan:** `2026-12-05-integrations-phase4-plan.md` (authoritative for remaining gaps; prefer over this doc on conflict)
 
 ---
 
