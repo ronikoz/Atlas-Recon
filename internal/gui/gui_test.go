@@ -664,6 +664,64 @@ func TestNetAlertXAPIKeyReachesLiveConfig(t *testing.T) {
 	}
 }
 
+func TestEmptyNetAlertXKeyDoesNotWipeLive(t *testing.T) {
+	path := writeTempConfig(t, "concurrency: 4\ntimeouts:\n  command_seconds: 120\nintegrations:\n  netalertx:\n    url: http://127.0.0.1:20211\n    api_key: yaml-secret\n")
+	cfg := config.Default()
+	cfg.Integrations.NetAlertX.URL = "http://127.0.0.1:20211"
+	cfg.Integrations.NetAlertX.APIKey = "yaml-secret"
+	srv := httptest.NewServer(HandlerWithOptions(cfg, Options{ConfigPath: path}))
+	defer srv.Close()
+
+	resp, err := http.Post(srv.URL+"/api/settings", "application/json",
+		strings.NewReader(`{"concurrency":5,"netalertx_api_key":""}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d", resp.StatusCode)
+	}
+
+	got, err := http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got.Body.Close()
+	var payload map[string]any
+	if err := json.NewDecoder(got.Body).Decode(&payload); err != nil {
+		t.Fatal(err)
+	}
+	if payload["netalertx_api_key_set"] != true {
+		t.Fatalf("empty POST wiped live key: %#v", payload)
+	}
+	if payload["concurrency"] != float64(5) {
+		t.Fatalf("other settings not applied: %#v", payload)
+	}
+
+	// Explicit clear should wipe the live key.
+	clearResp, err := http.Post(srv.URL+"/api/settings", "application/json",
+		strings.NewReader(`{"clear_netalertx_api_key":true}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	clearResp.Body.Close()
+	if clearResp.StatusCode != http.StatusOK {
+		t.Fatalf("clear status %d", clearResp.StatusCode)
+	}
+	got2, err := http.Get(srv.URL + "/api/settings")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer got2.Body.Close()
+	var payload2 map[string]any
+	if err := json.NewDecoder(got2.Body).Decode(&payload2); err != nil {
+		t.Fatal(err)
+	}
+	if payload2["netalertx_api_key_set"] != false {
+		t.Fatalf("explicit clear should unset key: %#v", payload2)
+	}
+}
+
 func TestSyncOnStartImportsDevices(t *testing.T) {
 	dbPath := filepath.Join(t.TempDir(), "lan-graph.db")
 	t.Setenv("CT_GRAPH_DB", dbPath)

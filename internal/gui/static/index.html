@@ -1929,8 +1929,15 @@
       const naxKey = document.createElement("input");
       naxKey.id = "set-netalertx-key";
       naxKey.type = "password";
+      naxKey.placeholder = settings.netalertx_api_key_set ? "(set — leave blank to keep)" : "";
       naxKey.value = localStorage.getItem("setting_netalertx_key") || "";
       body.appendChild(naxKey);
+      if (settings.netalertx_api_key_set) {
+        const naxHint = document.createElement("div");
+        naxHint.style.cssText = "font-size:11px;opacity:0.7;margin-top:2px";
+        naxHint.textContent = "Key is set on the server. Leave blank to keep; enter a new value to replace.";
+        body.appendChild(naxHint);
+      }
 
       const monHeading = document.createElement("h3");
       monHeading.style.cssText = "margin:16px 0 8px;font-size:13px";

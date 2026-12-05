@@ -529,14 +529,15 @@ type settingsPatch struct {
 		NASA    *string `json:"nasa"`
 		OpenSky *string `json:"opensky"`
 	} `json:"apikeys"`
-	NetAlertXURL      *string `json:"netalertx_url"`
-	NetAlertXAPIKey   *string `json:"netalertx_api_key"`
-	WebhookURL        *string `json:"webhook_url"`
-	MonitorInterval   *int    `json:"monitor_interval_sec"`
-	AlertNewDevice    *bool   `json:"alert_new_device"`
-	AlertOffline      *bool   `json:"alert_device_offline"`
-	AlertNewPort      *bool   `json:"alert_new_port"`
-	AlertDuplicateMAC *bool   `json:"alert_duplicate_mac"`
+	NetAlertXURL         *string `json:"netalertx_url"`
+	NetAlertXAPIKey      *string `json:"netalertx_api_key"`
+	ClearNetAlertXAPIKey *bool   `json:"clear_netalertx_api_key"`
+	WebhookURL           *string `json:"webhook_url"`
+	MonitorInterval      *int    `json:"monitor_interval_sec"`
+	AlertNewDevice       *bool   `json:"alert_new_device"`
+	AlertOffline         *bool   `json:"alert_device_offline"`
+	AlertNewPort         *bool   `json:"alert_new_port"`
+	AlertDuplicateMAC    *bool   `json:"alert_duplicate_mac"`
 }
 
 func settingsView(cfg config.Config) map[string]any {
@@ -595,8 +596,14 @@ func applySettingsPatch(cfg config.Config, body settingsPatch) (config.Config, e
 	if body.NetAlertXURL != nil {
 		cfg.Integrations.NetAlertX.URL = strings.TrimSpace(*body.NetAlertXURL)
 	}
-	if body.NetAlertXAPIKey != nil {
-		cfg.Integrations.NetAlertX.APIKey = strings.TrimSpace(*body.NetAlertXAPIKey)
+	// Empty netalertx_api_key means leave unchanged (form often POSTs blank when
+	// the secret is not echoed). Clear only via explicit clear_netalertx_api_key.
+	if body.ClearNetAlertXAPIKey != nil && *body.ClearNetAlertXAPIKey {
+		cfg.Integrations.NetAlertX.APIKey = ""
+	} else if body.NetAlertXAPIKey != nil {
+		if key := strings.TrimSpace(*body.NetAlertXAPIKey); key != "" {
+			cfg.Integrations.NetAlertX.APIKey = key
+		}
 	}
 	if body.WebhookURL != nil {
 		cfg.Monitor.WebhookURL = strings.TrimSpace(*body.WebhookURL)

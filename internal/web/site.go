@@ -3,8 +3,10 @@ package web
 import (
 	"bytes"
 	"compress/gzip"
+	"context"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"strings"
@@ -49,11 +51,11 @@ func ProbeSite(baseURL string, timeout time.Duration) (*RobotsTxt, *Sitemap) {
 	robots := fetchRobots(origin+"/robots.txt", timeout)
 	var sm *Sitemap
 	if len(robots.SitemapURLs) > 0 {
-		sm = fetchSitemap(robots.SitemapURLs[0], timeout)
+		sm = fetchSitemap(robots.SitemapURLs[0], origin, timeout)
 	} else {
 		// Common fallback when robots omits Sitemap:
 		candidate := origin + "/sitemap.xml"
-		sm = fetchSitemap(candidate, timeout)
+		sm = fetchSitemap(candidate, origin, timeout)
 		if sm.Error != "" && sm.URLCount == 0 {
 			sm = nil
 		}
@@ -123,8 +125,12 @@ func parseRobots(raw string, res *RobotsTxt) {
 	res.Crawlable = !starDisallowAll
 }
 
-func fetchSitemap(sitemapURL string, timeout time.Duration) *Sitemap {
+func fetchSitemap(sitemapURL, origin string, timeout time.Duration) *Sitemap {
 	sm := &Sitemap{URL: sitemapURL}
+	if err := requireSameOriginHTTP(sitemapURL, origin); err != nil {
+		sm.Error = err.Error()
+		return sm
+	}
 	body, status, enc, err := siteFetch(sitemapURL, timeout)
 	if err != nil {
 		sm.Error = err.Error()
@@ -170,8 +176,46 @@ func originOf(raw string) string {
 	return u.Scheme + "://" + u.Host
 }
 
+// requireSameOriginHTTP ensures sitemapURL is http(s) and shares the robots origin host.
+func requireSameOriginHTTP(sitemapURL, origin string) error {
+	u, err := url.Parse(sitemapURL)
+	if err != nil {
+		return fmt.Errorf("invalid sitemap URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("sitemap scheme not allowed")
+	}
+	if u.Host == "" {
+		return fmt.Errorf("sitemap host missing")
+	}
+	o, err := url.Parse(origin)
+	if err != nil || o.Host == "" {
+		return fmt.Errorf("invalid origin")
+	}
+	if !strings.EqualFold(u.Host, o.Host) {
+		return fmt.Errorf("sitemap host not same-origin")
+	}
+	return nil
+}
+
 func fetchURLBytes(rawURL string, timeout time.Duration) (body []byte, status int, encoding string, err error) {
-	client := &http.Client{Timeout: timeout}
+	if err := validateFetchURL(rawURL); err != nil {
+		return nil, 0, "", err
+	}
+	transport := &http.Transport{
+		DialContext: dialContextSafe,
+		Proxy:       http.ProxyFromEnvironment,
+	}
+	client := &http.Client{
+		Timeout:   timeout,
+		Transport: transport,
+		CheckRedirect: func(req *http.Request, via []*http.Request) error {
+			if len(via) >= 5 {
+				return fmt.Errorf("too many redirects")
+			}
+			return validateFetchURL(req.URL.String())
+		},
+	}
 	req, err := http.NewRequest(http.MethodGet, rawURL, nil)
 	if err != nil {
 		return nil, 0, "", err
@@ -187,4 +231,83 @@ func fetchURLBytes(rawURL string, timeout time.Duration) (body []byte, status in
 		return nil, resp.StatusCode, resp.Header.Get("Content-Encoding"), err
 	}
 	return b, resp.StatusCode, resp.Header.Get("Content-Encoding"), nil
+}
+
+func validateFetchURL(rawURL string) error {
+	u, err := url.Parse(rawURL)
+	if err != nil {
+		return fmt.Errorf("invalid URL: %w", err)
+	}
+	if u.Scheme != "http" && u.Scheme != "https" {
+		return fmt.Errorf("scheme not allowed")
+	}
+	host := u.Hostname()
+	if host == "" {
+		return fmt.Errorf("missing host")
+	}
+	if ip := net.ParseIP(host); ip != nil {
+		if isBlockedIP(ip) {
+			return fmt.Errorf("blocked address")
+		}
+		return nil
+	}
+	ips, err := net.LookupIP(host)
+	if err != nil {
+		return err
+	}
+	if len(ips) == 0 {
+		return fmt.Errorf("no addresses for host")
+	}
+	for _, ip := range ips {
+		if isBlockedIP(ip) {
+			return fmt.Errorf("blocked address")
+		}
+	}
+	return nil
+}
+
+func dialContextSafe(ctx context.Context, network, addr string) (net.Conn, error) {
+	host, port, err := net.SplitHostPort(addr)
+	if err != nil {
+		return nil, err
+	}
+	ips, err := net.DefaultResolver.LookupIPAddr(ctx, host)
+	if err != nil {
+		return nil, err
+	}
+	var lastErr error
+	for _, ipa := range ips {
+		if isBlockedIP(ipa.IP) {
+			lastErr = fmt.Errorf("blocked address")
+			continue
+		}
+		var d net.Dialer
+		conn, err := d.DialContext(ctx, network, net.JoinHostPort(ipa.IP.String(), port))
+		if err == nil {
+			return conn, nil
+		}
+		lastErr = err
+	}
+	if lastErr == nil {
+		lastErr = fmt.Errorf("no dialable addresses")
+	}
+	return nil, lastErr
+}
+
+// isBlockedIP rejects loopback, private, link-local, CGNAT, and metadata-range addresses.
+func isBlockedIP(ip net.IP) bool {
+	if ip == nil {
+		return true
+	}
+	if ip.IsLoopback() || ip.IsPrivate() || ip.IsLinkLocalUnicast() ||
+		ip.IsLinkLocalMulticast() || ip.IsMulticast() || ip.IsUnspecified() {
+		return true
+	}
+	// CGNAT / shared address space (RFC 6598): 100.64.0.0/10
+	if ip4 := ip.To4(); ip4 != nil {
+		if ip4[0] == 100 && ip4[1] >= 64 && ip4[1] <= 127 {
+			return true
+		}
+	}
+	return false
 }
