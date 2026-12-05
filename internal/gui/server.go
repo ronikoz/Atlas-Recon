@@ -451,11 +451,21 @@ func newHandler(cfg config.Config, opts Options) (http.Handler, func()) {
 			return
 		}
 		req.Config = live.get()
-		timeout := 2 * time.Minute
-		if req.Config.Timeouts.CommandSeconds > 0 {
-			timeout = time.Duration(req.Config.Timeouts.CommandSeconds) * time.Second
+		req.Command = strings.TrimSpace(req.Command)
+		var (
+			ctx    context.Context
+			cancel context.CancelFunc
+		)
+		// lan monitor is long-running: cancel-only (ignore timeout_sec / command_seconds).
+		if req.Command == "lan monitor" {
+			ctx, cancel = context.WithCancel(r.Context())
+		} else {
+			timeout := 2 * time.Minute
+			if req.Config.Timeouts.CommandSeconds > 0 {
+				timeout = time.Duration(req.Config.Timeouts.CommandSeconds) * time.Second
+			}
+			ctx, cancel = context.WithTimeout(r.Context(), timeout)
 		}
-		ctx, cancel := context.WithTimeout(r.Context(), timeout)
 		defer cancel()
 		if r.URL.Query().Get("stream") != "1" {
 			out, err := engine.Execute(ctx, req, nil)

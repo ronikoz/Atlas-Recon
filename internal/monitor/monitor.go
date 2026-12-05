@@ -7,6 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"net"
+	"sort"
 	"strings"
 	"time"
 
@@ -28,6 +29,8 @@ type Options struct {
 	IPv6          bool
 	AlertOn       AlertConfig
 	Progress      func(string)
+	// DiscoverFunc overrides crawl discovery (tests). When nil, uses crawl.RunDiscoveryWithOptions.
+	DiscoverFunc func(ctx context.Context, cidr *net.IPNet) ([]crawl.HostResult, error)
 }
 
 // AlertConfig selects which event types to emit.
@@ -58,16 +61,15 @@ func Run(ctx context.Context, store *graph.Store, opts Options) error {
 	if opts.Concurrency <= 0 {
 		opts.Concurrency = 50
 	}
-	// Default: all alerts on when zero-value not explicitly set by caller —
-	// callers should set AlertOn intentionally. Treat all-false as "all on"
-	// only when Progress is set? Prefer explicit: leave as-is.
 	prevPorts := map[string]map[int]struct{}{}
+	// prevDupes maps MAC → sorted unique IP membership string; suppress until change.
+	prevDupes := map[string]string{}
 
 	for {
 		if err := ctx.Err(); err != nil {
 			return err
 		}
-		summary, err := tick(ctx, store, opts, prevPorts)
+		summary, err := tick(ctx, store, opts, prevPorts, prevDupes)
 		if err != nil && opts.Progress != nil {
 			opts.Progress("monitor error: " + err.Error())
 		} else if opts.Progress != nil {
@@ -83,15 +85,15 @@ func Run(ctx context.Context, store *graph.Store, opts Options) error {
 	}
 }
 
-func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[string]map[int]struct{}) (string, error) {
+func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[string]map[int]struct{}, prevDupes map[string]string) (string, error) {
 	var allHosts []crawl.HostResult
 	scanID := fmt.Sprintf("mon-%d", time.Now().UnixNano())
 	for _, cidr := range opts.CIDRs {
-		found, err := crawl.RunDiscoveryWithOptions(ctx, cidr, opts.Ports, 0, opts.Concurrency, opts.Timeout, nil, crawl.DiscoveryOptions{IPv6: opts.IPv6})
+		hosts, err := discoverHosts(ctx, opts, cidr)
 		if err != nil {
 			return "", err
 		}
-		allHosts = append(allHosts, found.Hosts...)
+		allHosts = append(allHosts, hosts...)
 	}
 
 	seenMACs := map[string]bool{}
@@ -198,16 +200,25 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 	}
 
 	if opts.AlertOn.DuplicateMAC {
+		seenDupes := map[string]bool{}
 		for mac, ips := range macToIPs {
 			uniq := uniqueStrings(ips)
+			sort.Strings(uniq)
 			if len(uniq) < 2 {
+				delete(prevDupes, mac)
 				continue
 			}
+			seenDupes[mac] = true
+			membership := strings.Join(uniq, ",")
+			if prev, ok := prevDupes[mac]; ok && prev == membership {
+				continue // same membership; suppress re-fire
+			}
+			prevDupes[mac] = membership
 			ev := graph.EventRecord{
 				EventType: "duplicate_mac",
 				DeviceMAC: mac,
 				DeviceIP:  uniq[0],
-				Detail:    "IPs: " + strings.Join(uniq, ", "),
+				Detail:    "IPs: " + membership,
 				ScanID:    scanID,
 			}
 			if err := store.LogEvent(ev); err != nil {
@@ -217,10 +228,26 @@ func tick(ctx context.Context, store *graph.Store, opts Options, prevPorts map[s
 			dupes++
 			events++
 		}
+		for mac := range prevDupes {
+			if !seenDupes[mac] {
+				delete(prevDupes, mac)
+			}
+		}
 	}
 
 	return fmt.Sprintf("Scan complete: %d hosts, %d new devices, %d offline, %d new ports, %d duplicate MACs, %d events",
 		len(allHosts), newDevices, offlineCount, newPorts, dupes, events), nil
+}
+
+func discoverHosts(ctx context.Context, opts Options, cidr *net.IPNet) ([]crawl.HostResult, error) {
+	if opts.DiscoverFunc != nil {
+		return opts.DiscoverFunc(ctx, cidr)
+	}
+	found, err := crawl.RunDiscoveryWithOptions(ctx, cidr, opts.Ports, 0, opts.Concurrency, opts.Timeout, nil, crawl.DiscoveryOptions{IPv6: opts.IPv6})
+	if err != nil {
+		return nil, err
+	}
+	return found.Hosts, nil
 }
 
 func sendWebhook(ctx context.Context, opts Options, ev graph.EventRecord) error {

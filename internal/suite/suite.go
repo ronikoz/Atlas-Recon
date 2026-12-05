@@ -278,6 +278,10 @@ func runOne(ctx context.Context, item tool, in Input) RunResult {
 			res.Error = item.source.Name + " URL not configured (set integrations." + item.source.Name + ".url)"
 			return res
 		}
+		// NetAlertX devices live at {base}/api/devices (same as lan import).
+		if item.source.Name == "netalertx" {
+			url = strings.TrimRight(strings.TrimSpace(url), "/") + "/api/devices"
+		}
 		text, err := fetchText(ctx, url, in.Timeout)
 		if err != nil {
 			res.Error = err.Error()

@@ -243,7 +243,16 @@ func Execute(ctx context.Context, req Request, progress func(string)) (Result, e
 	if req.Concurrency <= 0 {
 		req.Concurrency = 8
 	}
-	cctx, cancel := context.WithTimeout(ctx, req.Timeout)
+	// lan monitor is long-running: cancel-only (no artificial command deadline).
+	var (
+		cctx   context.Context
+		cancel context.CancelFunc
+	)
+	if req.Command == "lan monitor" {
+		cctx, cancel = context.WithCancel(ctx)
+	} else {
+		cctx, cancel = context.WithTimeout(ctx, req.Timeout)
+	}
 	defer cancel()
 	progress("running " + req.Command)
 	var (
@@ -284,7 +293,7 @@ func Execute(ctx context.Context, req Request, progress func(string)) (Result, e
 	case "report":
 		result, err = runReport(req)
 	case "lan discover":
-		result, err = runDiscover(req, progress)
+		result, err = runDiscover(cctx, req, progress)
 	case "lan crawl":
 		result, err = runCrawl(req, progress)
 	case "lan map":

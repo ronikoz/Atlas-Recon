@@ -21,7 +21,7 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/scanner"
 )
 
-func runDiscover(req Request, progress func(string)) (Result, error) {
+func runDiscover(ctx context.Context, req Request, progress func(string)) (Result, error) {
 	cidrs, err := resolveCIDRs(req)
 	if err != nil {
 		return Result{}, err
@@ -46,7 +46,7 @@ func runDiscover(req Request, progress func(string)) (Result, error) {
 	for _, cidr := range cidrs {
 		progress("discovering " + cidr.String())
 		services := 0
-		found, err := crawl.RunDiscoveryWithOptions(context.Background(), cidr, ports, maxHosts, req.Concurrency, timeout, func(p crawl.HostProgress) {
+		found, err := crawl.RunDiscoveryWithOptions(ctx, cidr, ports, maxHosts, req.Concurrency, timeout, func(p crawl.HostProgress) {
 			progress(fmt.Sprintf("Scanning %s... %d/%d hosts, %d open ports", p.CIDR, p.Done, p.Total, p.OpenPorts))
 		}, crawl.DiscoveryOptions{IPv6: ipv6})
 		if err != nil {
@@ -321,7 +321,7 @@ func runMonitor(ctx context.Context, req Request, progress func(string)) (Result
 		Ports:         ports,
 		Interval:      interval,
 		Concurrency:   req.Concurrency,
-		Timeout:       durationOr(req.Timeout, 5*time.Second),
+		Timeout:       5 * time.Second, // per-probe timeout; command ctx is cancel-only
 		WebhookURL:    webhookURL,
 		WebhookFormat: req.Config.Monitor.WebhookFormat,
 		WebhookSecret: req.Config.Monitor.WebhookSecret,

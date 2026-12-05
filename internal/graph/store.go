@@ -136,6 +136,16 @@ func Open(path string) (*Store, error) {
 	if err != nil {
 		return nil, err
 	}
+	// WAL + busy_timeout reduce "database is locked" when GUI and monitor share the DB.
+	// Avoid SetMaxOpenConns(1): loadHosts nests loadServices queries and would deadlock.
+	if _, err := db.Exec(`PRAGMA journal_mode=WAL`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	if _, err := db.Exec(`PRAGMA busy_timeout=5000`); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
 	if _, err := db.Exec(schema); err != nil {
 		_ = db.Close()
 		return nil, err

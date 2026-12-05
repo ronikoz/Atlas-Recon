@@ -1,6 +1,8 @@
 package suite
 
 import (
+	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -65,6 +67,37 @@ func TestNetAlertXSkippedWhenNoURL(t *testing.T) {
 	}
 	if !strings.Contains(res.Error, "not configured") {
 		t.Fatalf("%+v", res)
+	}
+}
+
+func TestNetAlertXAppendsAPIDevices(t *testing.T) {
+	var item tool
+	for _, entry := range catalog {
+		if entry.source.Name == "netalertx" {
+			item = entry
+			break
+		}
+	}
+	if item.source.Name == "" {
+		t.Fatal("netalertx not in catalog")
+	}
+	var gotPath string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		gotPath = r.URL.Path
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(`[{"DeviceMac":"aa:bb:cc:00:00:01","DeviceIP":"192.168.1.1"}]`))
+	}))
+	defer srv.Close()
+	res := runOne(t.Context(), item, Input{
+		Timeout: time.Second,
+		Config:  map[string]string{"netalertx": srv.URL},
+		Limit:   10,
+	})
+	if res.Status != "success" {
+		t.Fatalf("%+v", res)
+	}
+	if gotPath != "/api/devices" {
+		t.Fatalf("expected /api/devices, got %q", gotPath)
 	}
 }
 
