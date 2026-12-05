@@ -2,7 +2,6 @@
 package web
 
 import (
-	"crypto/sha256"
 	"crypto/tls"
 	"encoding/json"
 	"fmt"
@@ -13,6 +12,7 @@ import (
 	"time"
 
 	"github.com/ronikoz/atlas-recon/internal/htmlutil"
+	"github.com/ronikoz/atlas-recon/internal/techfp"
 	"github.com/ronikoz/atlas-recon/internal/version"
 )
 
@@ -34,18 +34,34 @@ type TLSInfo struct {
 	SelfSigned        bool      `json:"self_signed"`
 }
 
+// CookieInfo describes Set-Cookie security attributes.
+type CookieInfo struct {
+	Name     string   `json:"name"`
+	Secure   bool     `json:"secure"`
+	HttpOnly bool     `json:"http_only"`
+	SameSite string   `json:"same_site"`
+	Domain   string   `json:"domain,omitempty"`
+	Path     string   `json:"path,omitempty"`
+	Session  bool     `json:"session"`
+	Issues   []string `json:"issues,omitempty"`
+}
+
 // ProbeResult contains the result of an HTTP/HTTPS probe.
 type ProbeResult struct {
-	URL           string            `json:"url"`
-	StatusCode    int               `json:"status_code"`
-	FinalURL      string            `json:"final_url"`
-	Title         string            `json:"title"`
-	ContentType   string            `json:"content_type"`
-	Headers       map[string]string `json:"headers"`
-	TLS           *TLSInfo          `json:"tls,omitempty"`
-	RedirectChain []string          `json:"redirect_chain"`
-	DurationMs    int64             `json:"duration_ms"`
-	Error         string            `json:"error,omitempty"`
+	URL             string                 `json:"url"`
+	StatusCode      int                    `json:"status_code"`
+	FinalURL        string                 `json:"final_url"`
+	Title           string                 `json:"title"`
+	ContentType     string                 `json:"content_type"`
+	Headers         map[string]string      `json:"headers"`
+	TLS             *TLSInfo               `json:"tls,omitempty"`
+	CertChain       *CertChain             `json:"cert_chain,omitempty"`
+	SecurityHeaders *SecurityHeadersResult `json:"security_headers,omitempty"`
+	Cookies         []CookieInfo           `json:"cookies,omitempty"`
+	Technologies    []techfp.Technology    `json:"technologies,omitempty"`
+	RedirectChain   []string               `json:"redirect_chain"`
+	DurationMs      int64                  `json:"duration_ms"`
+	Error           string                 `json:"error,omitempty"`
 }
 
 // Probe performs an HTTP/HTTPS probe against a target URL or domain.
@@ -120,27 +136,80 @@ func probeURL(rawURL string, opts ProbeOptions) (*ProbeResult, error) {
 	}
 
 	// Extract title from body.
+	var bodyStr string
 	bodyBytes, err := io.ReadAll(io.LimitReader(resp.Body, 1<<19)) // 512KB max
 	if err == nil {
-		result.Title = extractTitle(string(bodyBytes))
+		bodyStr = string(bodyBytes)
+		result.Title = extractTitle(bodyStr)
 	}
 
-	// Extract TLS info.
+	https := strings.HasPrefix(strings.ToLower(result.FinalURL), "https://") ||
+		strings.HasPrefix(strings.ToLower(rawURL), "https://")
+	result.Cookies = ParseCookies(resp, https)
+	sec := AnalyzeHeaders(result.Headers)
+	result.SecurityHeaders = &sec
+	cookieHeader := resp.Header.Get("Set-Cookie")
+	result.Technologies = techfp.Fingerprint(result.Headers, bodyStr, cookieHeader)
+
+	// Extract TLS info + full chain.
 	if resp.TLS != nil && len(resp.TLS.PeerCertificates) > 0 {
-		cert := resp.TLS.PeerCertificates[0]
-		fp := sha256.Sum256(cert.Raw)
+		chain := ExtractChain(resp.TLS)
+		result.CertChain = &chain
+		leaf := chain.Leaf
 		result.TLS = &TLSInfo{
-			Subject:           cert.Subject.CommonName,
-			Issuer:            cert.Issuer.CommonName,
-			DNSNames:          cert.DNSNames,
-			NotBefore:         cert.NotBefore,
-			NotAfter:          cert.NotAfter,
-			FingerprintSHA256: fmt.Sprintf("%x", fp),
-			SelfSigned:        cert.Issuer.CommonName == cert.Subject.CommonName,
+			Subject:           leaf.Subject,
+			Issuer:            leaf.Issuer,
+			DNSNames:          leaf.SubjectAltNames,
+			NotBefore:         leaf.NotBefore,
+			NotAfter:          leaf.NotAfter,
+			FingerprintSHA256: leaf.FingerprintSHA256,
+			SelfSigned:        leaf.SelfSigned,
 		}
 	}
 
 	return result, nil
+}
+
+// ParseCookies inspects Set-Cookie attributes for common security gaps.
+func ParseCookies(resp *http.Response, overHTTPS bool) []CookieInfo {
+	if resp == nil {
+		return nil
+	}
+	var out []CookieInfo
+	for _, c := range resp.Cookies() {
+		info := CookieInfo{
+			Name:     c.Name,
+			Secure:   c.Secure,
+			HttpOnly: c.HttpOnly,
+			Domain:   c.Domain,
+			Path:     c.Path,
+			Session:  c.RawExpires == "" && c.MaxAge == 0,
+		}
+		switch c.SameSite {
+		case http.SameSiteDefaultMode:
+			info.SameSite = ""
+		case http.SameSiteLaxMode:
+			info.SameSite = "Lax"
+		case http.SameSiteStrictMode:
+			info.SameSite = "Strict"
+		case http.SameSiteNoneMode:
+			info.SameSite = "None"
+		}
+		if overHTTPS && !c.Secure {
+			info.Issues = append(info.Issues, "Missing Secure flag")
+		}
+		if !c.HttpOnly {
+			info.Issues = append(info.Issues, "Missing HttpOnly flag")
+		}
+		if info.SameSite == "" {
+			info.Issues = append(info.Issues, "Missing SameSite attribute")
+		}
+		if info.SameSite == "None" && !c.Secure {
+			info.Issues = append(info.Issues, "SameSite=None requires Secure")
+		}
+		out = append(out, info)
+	}
+	return out
 }
 
 func extractTitle(html string) string {
@@ -199,6 +268,54 @@ func FormatProbe(result *ProbeResult) string {
 		if result.TLS.SelfSigned {
 			b.WriteString("TLS: self-signed\n")
 		}
+	}
+	if result.CertChain != nil {
+		b.WriteString(fmt.Sprintf("Cert chain valid: %v · expires in %d days\n", result.CertChain.Valid, result.CertChain.ExpiresInDays))
+	}
+	if result.SecurityHeaders != nil {
+		b.WriteString(fmt.Sprintf("Security Headers: %s", result.SecurityHeaders.Grade))
+		if len(result.SecurityHeaders.Issues) > 0 {
+			b.WriteString(" · " + strings.Join(result.SecurityHeaders.Issues, "; "))
+		}
+		b.WriteString("\n")
+		writeHeaderLine := func(name string, e HeaderEntry) {
+			mark := "✗"
+			if e.Present && e.Valid {
+				mark = "✓"
+			} else if e.Present {
+				mark = "⚠"
+			}
+			b.WriteString(fmt.Sprintf("  %s %s\n", mark, name))
+		}
+		writeHeaderLine("Strict-Transport-Security", result.SecurityHeaders.StrictTransportSecurity)
+		writeHeaderLine("Content-Security-Policy", result.SecurityHeaders.ContentSecurityPolicy)
+		writeHeaderLine("X-Frame-Options", result.SecurityHeaders.XFrameOptions)
+		writeHeaderLine("X-Content-Type-Options", result.SecurityHeaders.XContentTypeOptions)
+		writeHeaderLine("Referrer-Policy", result.SecurityHeaders.ReferrerPolicy)
+		writeHeaderLine("Permissions-Policy", result.SecurityHeaders.PermissionsPolicy)
+	}
+	if len(result.Cookies) > 0 {
+		b.WriteString("Cookies:\n")
+		for _, c := range result.Cookies {
+			b.WriteString(fmt.Sprintf("  %s", c.Name))
+			if len(c.Issues) > 0 {
+				b.WriteString(" · " + strings.Join(c.Issues, "; "))
+			}
+			b.WriteString("\n")
+		}
+	}
+	if len(result.Technologies) > 0 {
+		b.WriteString("Technologies:")
+		for i, tech := range result.Technologies {
+			if i > 0 {
+				b.WriteString(",")
+			}
+			b.WriteString(" " + tech.Name)
+			if tech.Version != "" {
+				b.WriteString("/" + tech.Version)
+			}
+		}
+		b.WriteString("\n")
 	}
 	if len(result.RedirectChain) > 0 {
 		b.WriteString(fmt.Sprintf("Redirects: %s\n", strings.Join(result.RedirectChain, " -> ")))

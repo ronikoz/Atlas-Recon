@@ -171,3 +171,43 @@ func TestProbeToJSON(t *testing.T) {
 		t.Error("TLS info not preserved in JSON roundtrip")
 	}
 }
+
+func TestCookieMissingSecure(t *testing.T) {
+	resp := &http.Response{Header: make(http.Header)}
+	resp.Header.Add("Set-Cookie", "sid=abc; Path=/; HttpOnly")
+	got := ParseCookies(resp, true)
+	if len(got) != 1 || len(got[0].Issues) == 0 {
+		t.Fatalf("%+v", got)
+	}
+	found := false
+	for _, issue := range got[0].Issues {
+		if issue == "Missing Secure flag" {
+			found = true
+		}
+	}
+	if !found {
+		t.Fatalf("issues=%v", got[0].Issues)
+	}
+}
+
+func TestCookieSameSiteNoneNoSecure(t *testing.T) {
+	resp := &http.Response{Header: make(http.Header)}
+	resp.Header.Add("Set-Cookie", "sid=abc; Path=/; SameSite=None")
+	got := ParseCookies(resp, true)
+	if len(got) != 1 {
+		t.Fatalf("%+v", got)
+	}
+	joined := strings.Join(got[0].Issues, ",")
+	if !strings.Contains(joined, "SameSite=None requires Secure") {
+		t.Fatalf("issues=%v", got[0].Issues)
+	}
+}
+
+func TestCookieAllGood(t *testing.T) {
+	resp := &http.Response{Header: make(http.Header)}
+	resp.Header.Add("Set-Cookie", "sid=abc; Path=/; Secure; HttpOnly; SameSite=Lax")
+	got := ParseCookies(resp, true)
+	if len(got) != 1 || len(got[0].Issues) != 0 {
+		t.Fatalf("%+v", got)
+	}
+}

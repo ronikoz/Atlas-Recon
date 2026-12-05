@@ -15,6 +15,8 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/dns"
 	"github.com/ronikoz/atlas-recon/internal/flight"
 	"github.com/ronikoz/atlas-recon/internal/geo"
+	"github.com/ronikoz/atlas-recon/internal/ipgeo"
+	"github.com/ronikoz/atlas-recon/internal/mailsec"
 	"github.com/ronikoz/atlas-recon/internal/markets"
 	"github.com/ronikoz/atlas-recon/internal/osint"
 	"github.com/ronikoz/atlas-recon/internal/phone"
@@ -75,6 +77,8 @@ type Request struct {
 	StatusFilter  string        `json:"status"`
 	Since         string        `json:"since"`
 	EventType     string        `json:"event_type"`
+	DNSSEC        bool          `json:"dnssec"`
+	GeoIP         bool          `json:"geoip"`
 	Concurrency   int           `json:"-"`
 	Config        config.Config `json:"-"`
 }
@@ -89,8 +93,10 @@ type Result struct {
 func Commands() []Info {
 	return []Info{
 		{Name: "scan", Group: "Network", Description: "TCP connect scan", NeedsTarget: true, Hint: "example.com", ArgsHint: "--ports 22,80,443", Fields: []string{"target", "ports", "engine", "timeout"}},
-		{Name: "dns", Group: "Network", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX", Fields: []string{"target", "types"}},
+		{Name: "dns", Group: "Network", Description: "DNS records", NeedsTarget: true, Hint: "example.com", ArgsHint: "--types A,AAAA,MX --dnssec", Fields: []string{"target", "types"}},
 		{Name: "web", Group: "Network", Description: "HTTP and TLS probe", NeedsTarget: true, Hint: "example.com", ArgsHint: "--timeout 10", Fields: []string{"target", "timeout", "insecure"}},
+		{Name: "mailsec", Group: "Network", Description: "SPF, DMARC and DKIM check", NeedsTarget: true, Hint: "example.com", Fields: []string{"target"}},
+		{Name: "ipgeo", Group: "Network", Description: "IP geolocation and ASN info", NeedsTarget: true, Hint: "8.8.8.8", Fields: []string{"target"}},
 		{Name: "recon", Group: "Recon", Description: "Subdomains from crt.sh", NeedsTarget: true, Hint: "example.com", Fields: []string{"target", "limit"}},
 		{Name: "osint", Group: "Recon", Description: "Certificates, WHOIS, and DNS", NeedsTarget: true, Hint: "example.com", ArgsHint: "--enrich-dns", Fields: []string{"target", "limit", "enrich_dns"}},
 		{Name: "osint suite", Group: "Recon", Description: "Optional external OSINT tools", NeedsTarget: false, Hint: "example.com or a file path", ArgsHint: "--category leaks --path /tmp/repo", Fields: []string{"target", "category", "source", "path", "repo", "limit"}, Categories: suite.Categories()},
@@ -183,6 +189,10 @@ func ApplyArgs(req *Request, args []string) {
 			req.Since = flagValue(arg, value, &i)
 		case arg == "--type" || strings.HasPrefix(arg, "--type="):
 			req.EventType = flagValue(arg, value, &i)
+		case arg == "--dnssec":
+			req.DNSSEC = true
+		case arg == "--geoip":
+			req.GeoIP = true
 		}
 	}
 }
@@ -234,9 +244,13 @@ func Execute(ctx context.Context, req Request, progress func(string)) (Result, e
 	case "scan":
 		result, err = runScan(cctx, req)
 	case "dns":
-		result, err = runDNS(req)
+		result, err = runDNS(cctx, req)
 	case "web":
 		result, err = runWeb(req)
+	case "mailsec":
+		result, err = runMailsec(cctx, req)
+	case "ipgeo":
+		result, err = runIPGeo(cctx, req)
 	case "recon":
 		result, err = runRecon(cctx, req)
 	case "osint":
@@ -319,14 +333,54 @@ func runScan(ctx context.Context, req Request) (Result, error) {
 	return Result{Text: b.String(), Data: scan}, nil
 }
 
-func runDNS(req Request) (Result, error) {
+func runDNS(ctx context.Context, req Request) (Result, error) {
 	types := splitTypes(req.Types)
 	records, err := dns.LookupWithRetry(req.Target, types, 3)
 	if err != nil {
 		return Result{}, err
 	}
 	payload := map[string]any{"records": records}
-	return Result{Text: dns.FormatRecords(records), Data: payload}, nil
+	text := dns.FormatRecords(records)
+	if req.DNSSEC {
+		sec, secErr := dns.ValidateDNSSEC(ctx, req.Target)
+		if secErr == nil {
+			payload["dnssec"] = sec
+			text += fmt.Sprintf("\nDNSSEC: %s", sec.Chain)
+			if sec.Validated {
+				text += " ✓"
+			}
+			text += "\n"
+		}
+	}
+	if req.GeoIP {
+		var geos []ipgeo.GeoResult
+		for _, rec := range records {
+			if rec.Type != "A" && rec.Type != "AAAA" {
+				continue
+			}
+			g, gErr := ipgeo.Lookup(ctx, rec.Value)
+			if gErr == nil {
+				geos = append(geos, g)
+			}
+		}
+		if len(geos) > 0 {
+			payload["geoip"] = geos
+			for _, g := range geos {
+				text += ipgeo.Format(g)
+			}
+		}
+	}
+	return Result{Text: text, Data: payload}, nil
+}
+
+func runMailsec(ctx context.Context, req Request) (Result, error) {
+	out, err := mailsec.Lookup(ctx, req.Target)
+	return Result{Text: mailsec.Format(out), Data: out}, err
+}
+
+func runIPGeo(ctx context.Context, req Request) (Result, error) {
+	out, err := ipgeo.Lookup(ctx, req.Target)
+	return Result{Text: ipgeo.Format(out), Data: out}, err
 }
 
 func runWeb(req Request) (Result, error) {

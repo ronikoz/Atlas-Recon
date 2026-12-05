@@ -21,6 +21,8 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/dns"
 	"github.com/ronikoz/atlas-recon/internal/graph"
 	"github.com/ronikoz/atlas-recon/internal/httpclient"
+	"github.com/ronikoz/atlas-recon/internal/ipgeo"
+	"github.com/ronikoz/atlas-recon/internal/mailsec"
 	"github.com/ronikoz/atlas-recon/internal/monitor"
 	"github.com/ronikoz/atlas-recon/internal/oui"
 	"github.com/ronikoz/atlas-recon/internal/runner"
@@ -81,7 +83,7 @@ func buildRoot() *cobra.Command {
 	root.PersistentFlags().BoolVar(&jsonOut, "json", false, "output results as JSON")
 
 	root.AddCommand(
-		scanCmd(), dnsCmd(), osintCmd(), reconCmd(), webCmd(),
+		scanCmd(), dnsCmd(), osintCmd(), reconCmd(), webCmd(), mailsecCmd(), ipgeoCmd(),
 		reportCmd(), dashboardCmd(), resultsCmd(), phoneCmd(),
 		geoCmd(), conflictCmd(), marketsCmd(), socialCmd(), flightCmd(), warCmd(),
 		lanCmd(), ouiCmd(), guiCmd(), versionCmd(),
@@ -118,18 +120,46 @@ func scanCmd() *cobra.Command {
 func dnsCmd() *cobra.Command {
 	var targetsFile string
 	var typesStr string
+	var dnssec bool
+	var geoip bool
 	cmd := &cobra.Command{
 		Use:   "dns <domain>",
 		Short: "Run DNS lookups and record gathering",
 		Args:  cobra.RangeArgs(0, 1),
 		RunE: func(cmd *cobra.Command, args []string) error {
 			return runEachTarget(args, targetsFile, "usage: ct dns <domain>", func(domain string) error {
-				return runNativeDNS(domain, typesStr)
+				return runNativeDNS(domain, typesStr, dnssec, geoip)
 			})
 		},
 	}
 	cmd.Flags().StringVar(&targetsFile, "targets-file", "", "file with one target per line")
 	cmd.Flags().StringVar(&typesStr, "types", "A,AAAA,MX,NS,TXT,CNAME", "record types to query, including PTR for an IP")
+	cmd.Flags().BoolVar(&dnssec, "dnssec", false, "validate DNSSEC (DNSKEY + AD bit)")
+	cmd.Flags().BoolVar(&geoip, "geoip", false, "geolocate A/AAAA answers via ip-api.com")
+	return cmd
+}
+
+func mailsecCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "mailsec <domain>",
+		Short: "Check SPF, DMARC, and DKIM mail authentication",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runMailsec(args[0])
+		},
+	}
+	return cmd
+}
+
+func ipgeoCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "ipgeo <ip>",
+		Short: "IP geolocation and ASN info",
+		Args:  cobra.ExactArgs(1),
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runIPGeo(args[0])
+		},
+	}
 	return cmd
 }
 
@@ -860,7 +890,7 @@ func runScan(target, portSpec string) error {
 	return nil
 }
 
-func runNativeDNS(domain, typesStr string) error {
+func runNativeDNS(domain, typesStr string, doDNSSEC, doGeoIP bool) error {
 	started := time.Now()
 	rtypes := strings.Split(typesStr, ",")
 	for i := range rtypes {
@@ -870,19 +900,79 @@ func runNativeDNS(domain, typesStr string) error {
 	if err != nil {
 		return err
 	}
-	payload := struct {
-		Records []dns.Record `json:"records"`
-	}{Records: records}
+	payload := map[string]any{"records": records}
+	text := dns.FormatRecords(records)
+	if doDNSSEC {
+		sec, secErr := dns.ValidateDNSSEC(context.Background(), domain)
+		if secErr == nil {
+			payload["dnssec"] = sec
+			text += fmt.Sprintf("\nDNSSEC: %s", sec.Chain)
+			if sec.Validated {
+				text += " ✓"
+			}
+			text += "\n"
+		}
+	}
+	if doGeoIP {
+		var geos []ipgeo.GeoResult
+		for _, rec := range records {
+			if rec.Type != "A" && rec.Type != "AAAA" {
+				continue
+			}
+			g, gErr := ipgeo.Lookup(context.Background(), rec.Value)
+			if gErr == nil {
+				geos = append(geos, g)
+			}
+		}
+		if len(geos) > 0 {
+			payload["geoip"] = geos
+			for _, g := range geos {
+				text += ipgeo.Format(g)
+			}
+		}
+	}
 	storeNativePayload("dns", "dns", []string{domain, "--types", typesStr}, payload, started, time.Now(), "")
 	if cfg.Output.JSON {
-		data, err := dns.RecordsToJSON(records)
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(payload)
+	}
+	fmt.Print(text)
+	return nil
+}
+
+func runMailsec(domain string) error {
+	started := time.Now()
+	out, err := mailsec.Lookup(context.Background(), domain)
+	if err != nil {
+		return err
+	}
+	storeNativePayload("mailsec", "mailsec", []string{domain}, out, started, time.Now(), "")
+	if cfg.Output.JSON {
+		data, err := mailsec.ToJSON(out)
 		if err != nil {
 			return err
 		}
 		fmt.Println(string(data))
 		return nil
 	}
-	fmt.Print(dns.FormatRecords(records))
+	fmt.Print(mailsec.Format(out))
+	return nil
+}
+
+func runIPGeo(ip string) error {
+	started := time.Now()
+	out, err := ipgeo.Lookup(context.Background(), ip)
+	if err != nil {
+		return err
+	}
+	storeNativePayload("ipgeo", "ipgeo", []string{ip}, out, started, time.Now(), "")
+	if cfg.Output.JSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(out)
+	}
+	fmt.Print(ipgeo.Format(out))
 	return nil
 }
 
