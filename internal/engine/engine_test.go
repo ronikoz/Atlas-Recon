@@ -68,6 +68,7 @@ func TestCommandFieldsMatchTheForm(t *testing.T) {
 		"max_pages": true, "max_hosts": true, "inspect": true, "format": true,
 		"radius": true, "title": true, "enrich_dns": true, "category": true,
 		"source": true, "path": true, "repo": true, "nasa_key": true, "allow_external": true,
+		"status": true, "since": true, "event_type": true, "interval_sec": true, "webhook_url": true,
 	}
 	seen := map[string]bool{}
 	for _, cmd := range Commands() {
@@ -119,7 +120,6 @@ func TestUnknownCommand(t *testing.T) {
 		t.Fatal("expected error")
 	}
 }
-
 
 func TestEngineLanDefaults(t *testing.T) {
 	// Zero Request fields fall back via intOr/durationOr in runDiscover/runCrawl.

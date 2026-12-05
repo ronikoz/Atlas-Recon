@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/google/uuid"
 	_ "modernc.org/sqlite"
 )
 
@@ -25,6 +26,11 @@ CREATE TABLE IF NOT EXISTS lan_hosts (
 	ip TEXT NOT NULL,
 	cidr TEXT NOT NULL,
 	open_ports TEXT NOT NULL,
+	mac TEXT NOT NULL DEFAULT '',
+	vendor TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	ipv6_addrs TEXT NOT NULL DEFAULT '[]',
+	device_type TEXT NOT NULL DEFAULT 'unknown',
 	PRIMARY KEY (scan_id, ip),
 	FOREIGN KEY (scan_id) REFERENCES lan_scans(id) ON DELETE CASCADE
 );
@@ -74,6 +80,33 @@ CREATE TABLE IF NOT EXISTS lan_certs (
 	PRIMARY KEY (scan_id, fingerprint),
 	FOREIGN KEY (scan_id) REFERENCES lan_scans(id) ON DELETE CASCADE
 );
+CREATE TABLE IF NOT EXISTS lan_devices (
+	mac TEXT PRIMARY KEY,
+	ip TEXT NOT NULL DEFAULT '',
+	ipv6 TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	vendor TEXT NOT NULL DEFAULT '',
+	device_type TEXT NOT NULL DEFAULT 'unknown',
+	custom_name TEXT NOT NULL DEFAULT '',
+	custom_group TEXT NOT NULL DEFAULT '',
+	first_seen TEXT NOT NULL,
+	last_seen TEXT NOT NULL,
+	status TEXT NOT NULL DEFAULT 'online'
+);
+CREATE INDEX IF NOT EXISTS lan_devices_ip_idx ON lan_devices(ip);
+CREATE INDEX IF NOT EXISTS lan_devices_status_idx ON lan_devices(status);
+CREATE TABLE IF NOT EXISTS lan_events (
+	id TEXT PRIMARY KEY,
+	event_type TEXT NOT NULL,
+	device_mac TEXT NOT NULL DEFAULT '',
+	device_ip TEXT NOT NULL DEFAULT '',
+	hostname TEXT NOT NULL DEFAULT '',
+	detail TEXT NOT NULL DEFAULT '',
+	scan_id TEXT NOT NULL DEFAULT '',
+	created_at TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS lan_events_created_idx ON lan_events(created_at);
+CREATE INDEX IF NOT EXISTS lan_events_type_idx ON lan_events(event_type);
 CREATE INDEX IF NOT EXISTS lan_scans_started_idx ON lan_scans(started_at);
 `
 
@@ -107,7 +140,21 @@ func Open(path string) (*Store, error) {
 		_ = db.Close()
 		return nil, err
 	}
+	migrateHostColumns(db)
 	return &Store{db: db}, nil
+}
+
+func migrateHostColumns(db *sql.DB) {
+	alters := []string{
+		`ALTER TABLE lan_hosts ADD COLUMN mac TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE lan_hosts ADD COLUMN vendor TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE lan_hosts ADD COLUMN hostname TEXT NOT NULL DEFAULT ''`,
+		`ALTER TABLE lan_hosts ADD COLUMN ipv6_addrs TEXT NOT NULL DEFAULT '[]'`,
+		`ALTER TABLE lan_hosts ADD COLUMN device_type TEXT NOT NULL DEFAULT 'unknown'`,
+	}
+	for _, stmt := range alters {
+		_, _ = db.Exec(stmt)
+	}
 }
 
 func (s *Store) Close() error {
@@ -150,9 +197,18 @@ func (s *Store) SaveScan(scan *ScanNode) error {
 		if err != nil {
 			return err
 		}
+		ipv6, err := json.Marshal(host.IPv6Addresses)
+		if err != nil {
+			return err
+		}
+		deviceType := host.DeviceType
+		if deviceType == "" {
+			deviceType = "unknown"
+		}
 		if _, err := tx.ExecContext(ctx,
-			`INSERT OR REPLACE INTO lan_hosts (scan_id, ip, cidr, open_ports) VALUES (?, ?, ?, ?)`,
-			scan.ID, host.IP, host.CIDR, string(ports),
+			`INSERT OR REPLACE INTO lan_hosts (scan_id, ip, cidr, open_ports, mac, vendor, hostname, ipv6_addrs, device_type)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			scan.ID, host.IP, host.CIDR, string(ports), host.MAC, host.Vendor, host.Hostname, string(ipv6), deviceType,
 		); err != nil {
 			return err
 		}
@@ -232,7 +288,9 @@ func (s *Store) loadScan(suffix string, args ...any) (*ScanNode, error) {
 }
 
 func (s *Store) loadHosts(ctx context.Context, scanID string) ([]HostNode, error) {
-	rows, err := s.db.QueryContext(ctx, `SELECT ip, cidr, open_ports FROM lan_hosts WHERE scan_id = ? ORDER BY ip`, scanID)
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT ip, cidr, open_ports, mac, vendor, hostname, ipv6_addrs, device_type
+		FROM lan_hosts WHERE scan_id = ? ORDER BY ip`, scanID)
 	if err != nil {
 		return nil, err
 	}
@@ -241,10 +299,12 @@ func (s *Store) loadHosts(ctx context.Context, scanID string) ([]HostNode, error
 	for rows.Next() {
 		var host HostNode
 		var portsJSON string
-		if err := rows.Scan(&host.IP, &host.CIDR, &portsJSON); err != nil {
+		var ipv6JSON string
+		if err := rows.Scan(&host.IP, &host.CIDR, &portsJSON, &host.MAC, &host.Vendor, &host.Hostname, &ipv6JSON, &host.DeviceType); err != nil {
 			return nil, err
 		}
 		_ = json.Unmarshal([]byte(portsJSON), &host.OpenPorts)
+		_ = json.Unmarshal([]byte(ipv6JSON), &host.IPv6Addresses)
 		services, err := s.loadServices(ctx, scanID, host.IP)
 		if err != nil {
 			return nil, err
@@ -309,6 +369,204 @@ func (s *Store) loadLinks(ctx context.Context, scanID string) ([]LinkEdge, error
 		links = append(links, link)
 	}
 	return links, rows.Err()
+}
+
+// UpsertDevice inserts or updates a device inventory row keyed by MAC.
+func (s *Store) UpsertDevice(d DeviceRecord) error {
+	if strings.TrimSpace(d.MAC) == "" {
+		return errors.New("device mac is empty")
+	}
+	now := time.Now().UTC()
+	if d.LastSeen.IsZero() {
+		d.LastSeen = now
+	}
+	if d.Status == "" {
+		d.Status = "online"
+	}
+	if d.DeviceType == "" {
+		d.DeviceType = "unknown"
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	existing, err := s.GetDevice(d.MAC)
+	if err != nil && !errors.Is(err, sql.ErrNoRows) {
+		return err
+	}
+	if errors.Is(err, sql.ErrNoRows) {
+		if d.FirstSeen.IsZero() {
+			d.FirstSeen = now
+		}
+		_, err = s.db.ExecContext(ctx,
+			`INSERT INTO lan_devices
+			(mac, ip, ipv6, hostname, vendor, device_type, custom_name, custom_group, first_seen, last_seen, status)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+			d.MAC, d.IP, d.IPv6, d.Hostname, d.Vendor, d.DeviceType, d.CustomName, d.CustomGroup,
+			formatTime(d.FirstSeen), formatTime(d.LastSeen), d.Status,
+		)
+		return err
+	}
+	// Preserve custom fields and first_seen.
+	customName := existing.CustomName
+	customGroup := existing.CustomGroup
+	if d.CustomName != "" {
+		customName = d.CustomName
+	}
+	if d.CustomGroup != "" {
+		customGroup = d.CustomGroup
+	}
+	_, err = s.db.ExecContext(ctx,
+		`UPDATE lan_devices SET
+			ip = ?, ipv6 = ?, hostname = ?, vendor = ?, device_type = ?,
+			custom_name = ?, custom_group = ?, last_seen = ?, status = ?
+		WHERE mac = ?`,
+		d.IP, d.IPv6, d.Hostname, d.Vendor, d.DeviceType,
+		customName, customGroup, formatTime(d.LastSeen), d.Status, d.MAC,
+	)
+	return err
+}
+
+// ListDevices returns the full device inventory.
+func (s *Store) ListDevices() ([]DeviceRecord, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	rows, err := s.db.QueryContext(ctx,
+		`SELECT mac, ip, ipv6, hostname, vendor, device_type, custom_name, custom_group, first_seen, last_seen, status
+		FROM lan_devices ORDER BY last_seen DESC`)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var devices []DeviceRecord
+	for rows.Next() {
+		var d DeviceRecord
+		var first, last string
+		if err := rows.Scan(&d.MAC, &d.IP, &d.IPv6, &d.Hostname, &d.Vendor, &d.DeviceType,
+			&d.CustomName, &d.CustomGroup, &first, &last, &d.Status); err != nil {
+			return nil, err
+		}
+		d.FirstSeen = parseTime(first)
+		d.LastSeen = parseTime(last)
+		devices = append(devices, d)
+	}
+	return devices, rows.Err()
+}
+
+// GetDevice returns one device by MAC.
+func (s *Store) GetDevice(mac string) (DeviceRecord, error) {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	var d DeviceRecord
+	var first, last string
+	err := s.db.QueryRowContext(ctx,
+		`SELECT mac, ip, ipv6, hostname, vendor, device_type, custom_name, custom_group, first_seen, last_seen, status
+		FROM lan_devices WHERE mac = ?`, mac,
+	).Scan(&d.MAC, &d.IP, &d.IPv6, &d.Hostname, &d.Vendor, &d.DeviceType,
+		&d.CustomName, &d.CustomGroup, &first, &last, &d.Status)
+	if err != nil {
+		return DeviceRecord{}, err
+	}
+	d.FirstSeen = parseTime(first)
+	d.LastSeen = parseTime(last)
+	return d, nil
+}
+
+// UpdateDeviceStatus sets status and last_seen for a device.
+func (s *Store) UpdateDeviceStatus(mac, status string) error {
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx,
+		`UPDATE lan_devices SET status = ?, last_seen = ? WHERE mac = ?`,
+		status, formatTime(time.Now().UTC()), mac,
+	)
+	return err
+}
+
+// MarkDevicesOffline marks devices not present in seenMACs whose last_seen
+// is older than threshold as offline. Returns MACs newly marked offline.
+func (s *Store) MarkDevicesOffline(seenMACs map[string]bool, threshold time.Duration) ([]string, error) {
+	devices, err := s.ListDevices()
+	if err != nil {
+		return nil, err
+	}
+	cutoff := time.Now().UTC().Add(-threshold)
+	var offline []string
+	for _, d := range devices {
+		if seenMACs[d.MAC] {
+			continue
+		}
+		if d.Status == "offline" {
+			continue
+		}
+		if !d.LastSeen.IsZero() && d.LastSeen.After(cutoff) {
+			continue
+		}
+		if err := s.UpdateDeviceStatus(d.MAC, "offline"); err != nil {
+			return offline, err
+		}
+		offline = append(offline, d.MAC)
+	}
+	return offline, nil
+}
+
+// LogEvent inserts an event into lan_events.
+func (s *Store) LogEvent(e EventRecord) error {
+	if e.ID == "" {
+		e.ID = "evt-" + uuid.NewString()
+	}
+	if e.CreatedAt.IsZero() {
+		e.CreatedAt = time.Now().UTC()
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	_, err := s.db.ExecContext(ctx,
+		`INSERT INTO lan_events (id, event_type, device_mac, device_ip, hostname, detail, scan_id, created_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)`,
+		e.ID, e.EventType, e.DeviceMAC, e.DeviceIP, e.Hostname, e.Detail, e.ScanID, formatTime(e.CreatedAt),
+	)
+	return err
+}
+
+// ListEvents returns recent events, optionally filtered by type and since time.
+func (s *Store) ListEvents(limit int, since time.Time) ([]EventRecord, error) {
+	return s.ListEventsFiltered(limit, since, "")
+}
+
+// ListEventsFiltered returns events with optional type filter.
+func (s *Store) ListEventsFiltered(limit int, since time.Time, eventType string) ([]EventRecord, error) {
+	if limit <= 0 {
+		limit = 50
+	}
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+	query := `SELECT id, event_type, device_mac, device_ip, hostname, detail, scan_id, created_at FROM lan_events WHERE 1=1`
+	args := []any{}
+	if !since.IsZero() {
+		query += ` AND created_at >= ?`
+		args = append(args, formatTime(since))
+	}
+	if eventType != "" {
+		query += ` AND event_type = ?`
+		args = append(args, eventType)
+	}
+	query += ` ORDER BY created_at DESC LIMIT ?`
+	args = append(args, limit)
+	rows, err := s.db.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var events []EventRecord
+	for rows.Next() {
+		var e EventRecord
+		var created string
+		if err := rows.Scan(&e.ID, &e.EventType, &e.DeviceMAC, &e.DeviceIP, &e.Hostname, &e.Detail, &e.ScanID, &created); err != nil {
+			return nil, err
+		}
+		e.CreatedAt = parseTime(created)
+		events = append(events, e)
+	}
+	return events, rows.Err()
 }
 
 func formatTime(t time.Time) string {

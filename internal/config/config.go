@@ -26,7 +26,33 @@ type Config struct {
 		Python string `yaml:"python"`
 		Whois  string `yaml:"whois"`
 	} `yaml:"paths"`
-	APIKeys map[string]string `yaml:"apikeys"`
+	APIKeys      map[string]string  `yaml:"apikeys"`
+	Monitor      MonitorConfig      `yaml:"monitor"`
+	Integrations IntegrationsConfig `yaml:"integrations"`
+}
+
+// MonitorConfig controls continuous LAN monitoring.
+type MonitorConfig struct {
+	IntervalSeconds int    `yaml:"interval_seconds"`
+	CIDR            string `yaml:"cidr"`
+	Ports           string `yaml:"ports"`
+	WebhookURL      string `yaml:"webhook_url"`
+	AlertOn         struct {
+		NewDevice     bool `yaml:"new_device"`
+		DeviceOffline bool `yaml:"device_offline"`
+		NewPort       bool `yaml:"new_port"`
+		DuplicateMAC  bool `yaml:"duplicate_mac"`
+	} `yaml:"alert_on"`
+}
+
+// IntegrationsConfig holds optional external system settings.
+type IntegrationsConfig struct {
+	NetAlertX struct {
+		URL         string `yaml:"url"`
+		APIKey      string `yaml:"api_key"`
+		SyncOnStart bool   `yaml:"sync_on_start"`
+	} `yaml:"netalertx"`
+	OUIPath string `yaml:"oui_path"`
 }
 
 func Default() Config {
@@ -39,6 +65,12 @@ func Default() Config {
 	cfg.Paths.Python = "python3"
 	cfg.Paths.Whois = "whois"
 	cfg.APIKeys = make(map[string]string)
+	cfg.Monitor.IntervalSeconds = 60
+	cfg.Monitor.Ports = "22,80,443,8080,8443"
+	cfg.Monitor.AlertOn.NewDevice = true
+	cfg.Monitor.AlertOn.DeviceOffline = true
+	cfg.Monitor.AlertOn.NewPort = true
+	cfg.Monitor.AlertOn.DuplicateMAC = true
 	return cfg
 }
 

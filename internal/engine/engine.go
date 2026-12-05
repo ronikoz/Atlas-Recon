@@ -69,6 +69,12 @@ type Request struct {
 	Engine        string        `json:"engine"`
 	NASAKey       string        `json:"nasa_key"`
 	AllowExternal bool          `json:"allow_external"`
+	IPv6          *bool         `json:"ipv6,omitempty"`
+	IntervalSec   int           `json:"interval_sec"`
+	WebhookURL    string        `json:"webhook_url"`
+	StatusFilter  string        `json:"status"`
+	Since         string        `json:"since"`
+	EventType     string        `json:"event_type"`
 	Concurrency   int           `json:"-"`
 	Config        config.Config `json:"-"`
 }
@@ -99,6 +105,10 @@ func Commands() []Info {
 		{Name: "lan discover", Group: "LAN", Description: "Discover hosts on a LAN", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--ports 80,443", Fields: []string{"target", "cidr", "ports", "local", "inspect", "max_hosts", "timeout"}},
 		{Name: "lan crawl", Group: "LAN", Description: "Crawl discovered HTTP services", NeedsTarget: true, Hint: "192.168.1.0/24", ArgsHint: "--depth 1 --max-pages 20", Fields: []string{"target", "cidr", "ports", "depth", "max_pages", "max_hosts", "timeout", "allow_external"}},
 		{Name: "lan map", Group: "LAN", Description: "Show the stored LAN map", ArgsHint: "--format markdown", Fields: []string{"format"}},
+		{Name: "lan devices", Group: "LAN", Description: "Persistent device inventory", ArgsHint: "--status online", Fields: []string{"status", "limit"}},
+		{Name: "lan events", Group: "LAN", Description: "LAN event log", ArgsHint: "--limit 50 --since 24h", Fields: []string{"limit", "since", "event_type"}},
+		{Name: "lan monitor", Group: "LAN", Description: "Continuous LAN monitor with alerts", NeedsTarget: false, Hint: "192.168.1.0/24", ArgsHint: "--local --interval 60", Fields: []string{"target", "cidr", "ports", "local", "interval_sec", "webhook_url"}},
+		{Name: "oui update", Group: "Utility", Description: "Update OUI vendor database", Fields: []string{"path"}},
 	}
 }
 
@@ -157,6 +167,22 @@ func ApplyArgs(req *Request, args []string) {
 			req.Suite = true
 		case arg == "--inspect":
 			req.Inspect = true
+		case arg == "--ipv6":
+			v := true
+			req.IPv6 = &v
+		case arg == "--no-ipv6":
+			v := false
+			req.IPv6 = &v
+		case arg == "--interval" || strings.HasPrefix(arg, "--interval="):
+			req.IntervalSec = atoi(flagValue(arg, value, &i))
+		case arg == "--webhook" || strings.HasPrefix(arg, "--webhook="):
+			req.WebhookURL = flagValue(arg, value, &i)
+		case arg == "--status" || strings.HasPrefix(arg, "--status="):
+			req.StatusFilter = flagValue(arg, value, &i)
+		case arg == "--since" || strings.HasPrefix(arg, "--since="):
+			req.Since = flagValue(arg, value, &i)
+		case arg == "--type" || strings.HasPrefix(arg, "--type="):
+			req.EventType = flagValue(arg, value, &i)
 		}
 	}
 }
@@ -239,6 +265,14 @@ func Execute(ctx context.Context, req Request, progress func(string)) (Result, e
 		result, err = runCrawl(req, progress)
 	case "lan map":
 		result, err = runMap(req)
+	case "lan devices":
+		result, err = runDevices(req)
+	case "lan events":
+		result, err = runEvents(req)
+	case "lan monitor":
+		result, err = runMonitor(cctx, req, progress)
+	case "oui update":
+		result, err = runOUIUpdate(cctx, req, progress)
 	default:
 		return Result{}, fmt.Errorf("unknown command %q", req.Command)
 	}

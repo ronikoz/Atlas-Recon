@@ -15,10 +15,42 @@ type ScanNode struct {
 }
 
 type HostNode struct {
-	IP        string        `json:"ip"`
-	CIDR      string        `json:"cidr"`
-	OpenPorts []PortNode    `json:"open_ports"`
-	Services  []ServiceNode `json:"services,omitempty"`
+	IP            string        `json:"ip"`
+	CIDR          string        `json:"cidr"`
+	OpenPorts     []PortNode    `json:"open_ports"`
+	Services      []ServiceNode `json:"services,omitempty"`
+	MAC           string        `json:"mac,omitempty"`
+	Vendor        string        `json:"vendor,omitempty"`
+	Hostname      string        `json:"hostname,omitempty"`
+	IPv6Addresses []string      `json:"ipv6_addresses,omitempty"`
+	DeviceType    string        `json:"device_type,omitempty"`
+}
+
+// DeviceRecord is a persistent inventory entry keyed by MAC.
+type DeviceRecord struct {
+	MAC         string    `json:"mac"`
+	IP          string    `json:"ip"`
+	IPv6        string    `json:"ipv6,omitempty"`
+	Hostname    string    `json:"hostname,omitempty"`
+	Vendor      string    `json:"vendor,omitempty"`
+	DeviceType  string    `json:"device_type"`
+	CustomName  string    `json:"custom_name,omitempty"`
+	CustomGroup string    `json:"custom_group,omitempty"`
+	FirstSeen   time.Time `json:"first_seen"`
+	LastSeen    time.Time `json:"last_seen"`
+	Status      string    `json:"status"` // online, idle, offline
+}
+
+// EventRecord is one LAN monitoring / inventory event.
+type EventRecord struct {
+	ID        string    `json:"id"`
+	EventType string    `json:"event_type"` // new_device, device_offline, new_port, duplicate_mac, unidentified
+	DeviceMAC string    `json:"mac,omitempty"`
+	DeviceIP  string    `json:"ip,omitempty"`
+	Hostname  string    `json:"hostname,omitempty"`
+	Detail    string    `json:"detail,omitempty"`
+	ScanID    string    `json:"scan_id,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
 }
 
 type PortNode struct {

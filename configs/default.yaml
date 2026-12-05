@@ -13,3 +13,21 @@ apikeys:
   nasa: ""
   shodan: ""
   opensky: ""
+
+monitor:
+  interval_seconds: 60
+  cidr: ""
+  ports: "22,80,443,8080,8443"
+  webhook_url: ""
+  alert_on:
+    new_device: true
+    device_offline: true
+    new_port: true
+    duplicate_mac: true
+
+integrations:
+  netalertx:
+    url: ""
+    api_key: ""
+    sync_on_start: false
+  oui_path: ""

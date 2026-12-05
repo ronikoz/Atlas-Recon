@@ -1,12 +1,18 @@
 package cli
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"net"
+	"net/http"
 	"os"
+	"os/signal"
+	"path/filepath"
 	"strings"
+	"syscall"
 	"time"
 
 	"github.com/google/uuid"
@@ -14,6 +20,9 @@ import (
 	"github.com/ronikoz/atlas-recon/internal/crawl"
 	"github.com/ronikoz/atlas-recon/internal/dns"
 	"github.com/ronikoz/atlas-recon/internal/graph"
+	"github.com/ronikoz/atlas-recon/internal/httpclient"
+	"github.com/ronikoz/atlas-recon/internal/monitor"
+	"github.com/ronikoz/atlas-recon/internal/oui"
 	"github.com/ronikoz/atlas-recon/internal/runner"
 	"github.com/ronikoz/atlas-recon/internal/scanner"
 	"github.com/ronikoz/atlas-recon/internal/storage"
@@ -75,7 +84,7 @@ func buildRoot() *cobra.Command {
 		scanCmd(), dnsCmd(), osintCmd(), reconCmd(), webCmd(),
 		reportCmd(), dashboardCmd(), resultsCmd(), phoneCmd(),
 		geoCmd(), conflictCmd(), marketsCmd(), socialCmd(), flightCmd(), warCmd(),
-		lanCmd(), guiCmd(), versionCmd(),
+		lanCmd(), ouiCmd(), guiCmd(), versionCmd(),
 	)
 
 	cobra.OnFinalize(func() {
@@ -372,7 +381,16 @@ func lanCmd() *cobra.Command {
 		Use:   "lan",
 		Short: "Authorized LAN discovery, crawl, and mapping",
 	}
-	cmd.AddCommand(lanDiscoverCmd(), lanCrawlCmd(), lanMapCmd())
+	cmd.AddCommand(lanDiscoverCmd(), lanCrawlCmd(), lanMapCmd(), lanDevicesCmd(), lanEventsCmd(), lanMonitorCmd())
+	return cmd
+}
+
+func ouiCmd() *cobra.Command {
+	cmd := &cobra.Command{
+		Use:   "oui",
+		Short: "OUI vendor database utilities",
+	}
+	cmd.AddCommand(ouiUpdateCmd())
 	return cmd
 }
 
@@ -385,6 +403,7 @@ func lanDiscoverCmd() *cobra.Command {
 	var inspect bool
 	var insecure bool
 	var noStore bool
+	var ipv6 bool
 
 	cmd := &cobra.Command{
 		Use:   "discover",
@@ -398,7 +417,7 @@ Examples:
   ct lan discover --cidr [IP_ADDRESS]/24 --ports 80,443,8080,8443
   ct lan discover --local --ports 80,443 --inspect --json`,
 		RunE: func(cmd *cobra.Command, args []string) error {
-			return runLanDiscover(cidrStr, useLocal, portSpec, maxHosts, timeoutSec, inspect, insecure, noStore)
+			return runLanDiscover(cidrStr, useLocal, portSpec, maxHosts, timeoutSec, inspect, insecure, noStore, ipv6)
 		},
 	}
 	cmd.Flags().StringVar(&cidrStr, "cidr", "", "CIDR range to scan (e.g. [IP_ADDRESS]/24)")
@@ -409,6 +428,7 @@ Examples:
 	cmd.Flags().BoolVar(&inspect, "inspect", true, "probe HTTP(S) services for metadata")
 	cmd.Flags().BoolVar(&insecure, "insecure", false, "skip TLS certificate verification")
 	cmd.Flags().BoolVar(&noStore, "no-store", false, "skip storing LAN graph data")
+	cmd.Flags().BoolVar(&ipv6, "ipv6", true, "include passive IPv6 neighbor cache entries")
 	cmd.MarkFlagsOneRequired("cidr", "local")
 	return cmd
 }
@@ -461,7 +481,73 @@ func lanMapCmd() *cobra.Command {
 	return cmd
 }
 
-func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int, timeoutSec int, inspect bool, insecure bool, noStore bool) error {
+func lanDevicesCmd() *cobra.Command {
+	var status string
+	var limit int
+	cmd := &cobra.Command{
+		Use:   "devices",
+		Short: "List persistent LAN device inventory",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runLanDevices(status, limit)
+		},
+	}
+	cmd.Flags().StringVar(&status, "status", "all", "filter by status: online, offline, idle, or all")
+	cmd.Flags().IntVar(&limit, "limit", 0, "maximum devices to list (0 = all)")
+	return cmd
+}
+
+func lanEventsCmd() *cobra.Command {
+	var limit int
+	var since string
+	var eventType string
+	cmd := &cobra.Command{
+		Use:   "events",
+		Short: "Show LAN monitor event log",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runLanEvents(limit, since, eventType)
+		},
+	}
+	cmd.Flags().IntVar(&limit, "limit", 50, "maximum events to list")
+	cmd.Flags().StringVar(&since, "since", "", "only events newer than duration (e.g. 24h)")
+	cmd.Flags().StringVar(&eventType, "type", "", "filter by event type")
+	return cmd
+}
+
+func lanMonitorCmd() *cobra.Command {
+	var cidrStr string
+	var useLocal bool
+	var portSpec string
+	var intervalSec int
+	var webhook string
+	var ipv6 bool
+	cmd := &cobra.Command{
+		Use:   "monitor",
+		Short: "Continuously scan LAN and emit inventory alerts",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runLanMonitor(cidrStr, useLocal, portSpec, intervalSec, webhook, ipv6)
+		},
+	}
+	cmd.Flags().StringVar(&cidrStr, "cidr", "", "CIDR range to monitor")
+	cmd.Flags().BoolVar(&useLocal, "local", false, "auto-detect local private interface CIDRs")
+	cmd.Flags().StringVar(&portSpec, "ports", "", "ports to scan (default from config)")
+	cmd.Flags().IntVar(&intervalSec, "interval", 0, "scan interval in seconds (default from config)")
+	cmd.Flags().StringVar(&webhook, "webhook", "", "webhook URL for alerts")
+	cmd.Flags().BoolVar(&ipv6, "ipv6", true, "include passive IPv6 neighbor cache entries")
+	cmd.MarkFlagsOneRequired("cidr", "local")
+	return cmd
+}
+
+func ouiUpdateCmd() *cobra.Command {
+	return &cobra.Command{
+		Use:   "update",
+		Short: "Download and hot-reload the IEEE OUI vendor database",
+		RunE: func(cmd *cobra.Command, args []string) error {
+			return runOUIUpdate()
+		},
+	}
+}
+
+func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int, timeoutSec int, inspect bool, insecure bool, noStore bool, ipv6 bool) error {
 	started := time.Now()
 	// Resolve CIDR ranges
 	var cidrs []*net.IPNet // shadowed; use net package below
@@ -507,11 +593,11 @@ func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int
 
 	var allResults []*crawl.DiscoveryResult
 	for _, cidr := range cidrs {
-		result, err := crawl.RunDiscoveryProgress(cidr, ports, maxHosts, cfg.Concurrency, timeout, func(p crawl.HostProgress) {
+		result, err := crawl.RunDiscoveryWithOptions(context.Background(), cidr, ports, maxHosts, cfg.Concurrency, timeout, func(p crawl.HostProgress) {
 			if !cfg.Output.JSON {
 				fmt.Fprintf(os.Stderr, "Scanning %s... %d/%d hosts, %d open ports\n", p.CIDR, p.Done, p.Total, p.OpenPorts)
 			}
-		})
+		}, crawl.DiscoveryOptions{IPv6: ipv6})
 		if err != nil {
 			if !cfg.Output.JSON {
 				fmt.Fprintf(os.Stderr, "discovery error for %s: %v\n", cidr, err)
@@ -535,9 +621,14 @@ func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int
 
 	// Run HTTP(S) inspection if requested
 	type enrichedHost struct {
-		IP       string               `json:"ip"`
-		Ports    []scanner.PortResult `json:"open_ports"`
-		Services []crawl.ServiceInfo  `json:"services,omitempty"`
+		IP            string               `json:"ip"`
+		Ports         []scanner.PortResult `json:"open_ports"`
+		Services      []crawl.ServiceInfo  `json:"services,omitempty"`
+		MAC           string               `json:"mac,omitempty"`
+		Vendor        string               `json:"vendor,omitempty"`
+		Hostname      string               `json:"hostname,omitempty"`
+		IPv6Addresses []string             `json:"ipv6_addresses,omitempty"`
+		DeviceType    string               `json:"device_type,omitempty"`
 	}
 	type discoverOutput struct {
 		CIDR  string         `json:"cidr"`
@@ -549,11 +640,19 @@ func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int
 		ID:        resultID("lan"),
 		StartedAt: started,
 	}
+	graphStore, graphStoreErr := graph.Open(graph.DefaultDBPath())
+	if graphStoreErr == nil {
+		defer graphStore.Close()
+	}
 	for _, result := range allResults {
 		graphScan.CIDRs = append(graphScan.CIDRs, result.CIDR)
 		out := discoverOutput{CIDR: result.CIDR}
 		for _, host := range result.Hosts {
-			eh := enrichedHost{IP: host.IP, Ports: host.OpenPorts}
+			eh := enrichedHost{
+				IP: host.IP, Ports: host.OpenPorts,
+				MAC: host.MAC, Vendor: host.Vendor, Hostname: host.Hostname,
+				IPv6Addresses: host.IPv6Addresses, DeviceType: host.DeviceType,
+			}
 			if inspect && len(host.OpenPorts) > 0 {
 				eh.Services = crawl.InspectHostServices(host, crawl.InspectOptions{
 					Timeout:  timeout,
@@ -566,7 +665,17 @@ func runLanDiscover(cidrStr string, useLocal bool, portSpec string, maxHosts int
 				}
 			}
 			out.Hosts = append(out.Hosts, eh)
-			graphScan.Hosts = append(graphScan.Hosts, graphHost(result.CIDR, host.IP, eh.Ports, eh.Services))
+			graphScan.Hosts = append(graphScan.Hosts, graphHostFromResult(result.CIDR, host, eh.Services))
+			if graphStore != nil && host.MAC != "" {
+				ipv6addr := ""
+				if len(host.IPv6Addresses) > 0 {
+					ipv6addr = host.IPv6Addresses[0]
+				}
+				_ = graphStore.UpsertDevice(graph.DeviceRecord{
+					MAC: host.MAC, IP: host.IP, IPv6: ipv6addr, Hostname: host.Hostname,
+					Vendor: host.Vendor, DeviceType: host.DeviceType, Status: "online", LastSeen: time.Now().UTC(),
+				})
+			}
 		}
 		outputs = append(outputs, out)
 	}
@@ -961,16 +1070,28 @@ func saveGraphScan(scan *graph.ScanNode) error {
 }
 
 func graphHost(cidr string, ip string, ports []scanner.PortResult, services []crawl.ServiceInfo) graph.HostNode {
-	host := graph.HostNode{IP: ip, CIDR: cidr}
-	for _, port := range ports {
-		host.OpenPorts = append(host.OpenPorts, graph.PortNode{
+	return graphHostFromResult(cidr, crawl.HostResult{IP: ip, OpenPorts: ports}, services)
+}
+
+func graphHostFromResult(cidr string, host crawl.HostResult, services []crawl.ServiceInfo) graph.HostNode {
+	node := graph.HostNode{
+		IP:            host.IP,
+		CIDR:          cidr,
+		MAC:           host.MAC,
+		Vendor:        host.Vendor,
+		Hostname:      host.Hostname,
+		IPv6Addresses: host.IPv6Addresses,
+		DeviceType:    host.DeviceType,
+	}
+	for _, port := range host.OpenPorts {
+		node.OpenPorts = append(node.OpenPorts, graph.PortNode{
 			Port:    port.Port,
 			State:   port.State,
 			Service: port.Service,
 		})
 	}
 	for _, service := range services {
-		node := graph.ServiceNode{
+		svc := graph.ServiceNode{
 			HostIP:     service.Host,
 			Port:       service.Port,
 			Scheme:     service.Scheme,
@@ -980,15 +1101,180 @@ func graphHost(cidr string, ip string, ports []scanner.PortResult, services []cr
 			Error:      service.Error,
 		}
 		if service.TLS != nil {
-			node.TLSSubject = service.TLS.Subject
-			node.TLSIssuer = service.TLS.Issuer
-			node.TLSNotBefore = service.TLS.NotBefore
-			node.TLSNotAfter = service.TLS.NotAfter
-			node.TLSFingerprint = service.TLS.FingerprintSHA256
+			svc.TLSSubject = service.TLS.Subject
+			svc.TLSIssuer = service.TLS.Issuer
+			svc.TLSNotBefore = service.TLS.NotBefore
+			svc.TLSNotAfter = service.TLS.NotAfter
+			svc.TLSFingerprint = service.TLS.FingerprintSHA256
 		}
-		host.Services = append(host.Services, node)
+		node.Services = append(node.Services, svc)
 	}
-	return host
+	return node
+}
+
+func runLanDevices(status string, limit int) error {
+	store, err := graph.Open(graph.DefaultDBPath())
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	devices, err := store.ListDevices()
+	if err != nil {
+		return err
+	}
+	status = strings.ToLower(strings.TrimSpace(status))
+	if status == "" {
+		status = "all"
+	}
+	var filtered []graph.DeviceRecord
+	for _, d := range devices {
+		if status != "all" && !strings.EqualFold(d.Status, status) {
+			continue
+		}
+		filtered = append(filtered, d)
+	}
+	if limit > 0 && len(filtered) > limit {
+		filtered = filtered[:limit]
+	}
+	if cfg.Output.JSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(filtered)
+	}
+	fmt.Printf("MAC                 IP              Hostname            Vendor                 Type      Status   Last seen\n")
+	for _, d := range filtered {
+		fmt.Printf("%-18s %-15s %-19s %-22s %-9s %-8s %s\n",
+			d.MAC, d.IP, d.Hostname, d.Vendor, d.DeviceType, d.Status, d.LastSeen.Format(time.RFC3339))
+	}
+	fmt.Printf("%d devices\n", len(filtered))
+	return nil
+}
+
+func runLanEvents(limit int, sinceSpec string, eventType string) error {
+	store, err := graph.Open(graph.DefaultDBPath())
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	var since time.Time
+	if sinceSpec != "" {
+		dur, err := time.ParseDuration(sinceSpec)
+		if err != nil {
+			return fmt.Errorf("invalid --since: %w", err)
+		}
+		since = time.Now().UTC().Add(-dur)
+	}
+	events, err := store.ListEventsFiltered(limit, since, eventType)
+	if err != nil {
+		return err
+	}
+	if cfg.Output.JSON {
+		enc := json.NewEncoder(os.Stdout)
+		enc.SetIndent("", "  ")
+		return enc.Encode(events)
+	}
+	fmt.Printf("Type             IP              MAC                 Hostname            Detail                         When\n")
+	for _, e := range events {
+		fmt.Printf("%-16s %-15s %-19s %-19s %-28s %s\n",
+			e.EventType, e.DeviceIP, e.DeviceMAC, e.Hostname, e.Detail, e.CreatedAt.Format(time.RFC3339))
+	}
+	fmt.Printf("%d events\n", len(events))
+	return nil
+}
+
+func runLanMonitor(cidrStr string, useLocal bool, portSpec string, intervalSec int, webhook string, ipv6 bool) error {
+	cidrs, err := resolveLanCIDRs(cidrStr, useLocal)
+	if err != nil {
+		return err
+	}
+	if portSpec == "" {
+		portSpec = cfg.Monitor.Ports
+	}
+	if portSpec == "" {
+		portSpec = "22,80,443,8080,8443"
+	}
+	ports, err := scanner.ParsePorts(portSpec)
+	if err != nil {
+		return err
+	}
+	interval := time.Duration(intervalSec) * time.Second
+	if interval <= 0 && cfg.Monitor.IntervalSeconds > 0 {
+		interval = time.Duration(cfg.Monitor.IntervalSeconds) * time.Second
+	}
+	if interval <= 0 {
+		interval = 60 * time.Second
+	}
+	if webhook == "" {
+		webhook = cfg.Monitor.WebhookURL
+	}
+	store, err := graph.Open(graph.DefaultDBPath())
+	if err != nil {
+		return err
+	}
+	defer store.Close()
+	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	defer stop()
+	fmt.Fprintf(os.Stderr, "LAN monitor started (interval=%s). Ctrl+C to stop.\n", interval)
+	return monitor.Run(ctx, store, monitor.Options{
+		CIDRs:       cidrs,
+		Ports:       ports,
+		Interval:    interval,
+		Concurrency: cfg.Concurrency,
+		Timeout:     5 * time.Second,
+		WebhookURL:  webhook,
+		IPv6:        ipv6,
+		AlertOn: monitor.AlertConfig{
+			NewDevice:     cfg.Monitor.AlertOn.NewDevice,
+			DeviceOffline: cfg.Monitor.AlertOn.DeviceOffline,
+			NewPort:       cfg.Monitor.AlertOn.NewPort,
+			DuplicateMAC:  cfg.Monitor.AlertOn.DuplicateMAC,
+		},
+		Progress: func(msg string) {
+			fmt.Fprintln(os.Stderr, msg)
+		},
+	})
+}
+
+func runOUIUpdate() error {
+	ctx, cancel := context.WithTimeout(context.Background(), 90*time.Second)
+	defer cancel()
+	client := httpclient.New(60*time.Second, false)
+	req, err := http.NewRequestWithContext(ctx, http.MethodGet, "https://standards-oui.ieee.org/oui/oui.csv", nil)
+	if err != nil {
+		return err
+	}
+	resp, err := client.Do(req)
+	if err != nil {
+		return err
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode < 200 || resp.StatusCode >= 300 {
+		return fmt.Errorf("OUI download HTTP %d", resp.StatusCode)
+	}
+	cacheDir, err := os.UserCacheDir()
+	if err != nil || cacheDir == "" {
+		cacheDir = "."
+	}
+	path := filepath.Join(cacheDir, "atlas-recon", "oui.csv")
+	if cfg.Integrations.OUIPath != "" {
+		path = cfg.Integrations.OUIPath
+	}
+	if err := os.MkdirAll(filepath.Dir(path), 0o755); err != nil {
+		return err
+	}
+	f, err := os.Create(path)
+	if err != nil {
+		return err
+	}
+	defer f.Close()
+	if _, err := io.Copy(f, io.LimitReader(resp.Body, 20<<20)); err != nil {
+		return err
+	}
+	if err := oui.LoadFromFile(path); err != nil {
+		return err
+	}
+	fmt.Printf("Updated OUI database: %d entries loaded\n", oui.Count())
+	return nil
 }
 
 func resolveLanCIDRs(cidrStr string, useLocal bool) ([]*net.IPNet, error) {
